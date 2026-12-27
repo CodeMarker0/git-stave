@@ -1169,3 +1169,125 @@ body[class*='high-contrast'] :is(button:focus-visible, .commit.selected, .file.a
     transition: none !important;
   }
 }
+.parents {
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.contain-row .ellipsis {
+  min-width: 0;
+}
+.popup hr {
+  border: 0;
+  border-top: 1px solid var(--divider);
+  width: 100%;
+  margin: 4px 0;
+}
+.popup.context,
+.popup.more {
+  min-width: min(248px, 92vw);
+  max-height: min(590px, 96vh);
+}
+.popup kbd {
+  margin-left: auto;
+}
+.popup button .codicon {
+  flex-shrink: 0;
+}
+.ref-form .target-label {
+  color: var(--muted);
+  gap: 9px;
+}
+.ref-form .actions {
+  margin-top: 14px;
+}
+.ref-form .target-label .mono {
+  margin-left: auto;
+}
+.contain-row {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  gap: 9px;
+}
+.contain-row .mono {
+  margin-left: auto;
+}
+.compare-modal {
+  width: min(1380px, 96vw);
+  height: min(900px, 89vh);
+  background: var(--surface);
+}
+.compare-modal .modal-head {
+  background: var(--chrome);
+  border-bottom: 1px solid var(--divider);
+}
+.comparison {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.compare-tools {
+  padding: 6px 10px;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  border-bottom: 1px solid var(--divider);
+}
+.compare-tools .revision {
+  color: var(--accent);
+  background: var(--chrome);
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.compare-tools .check {
+  margin: 0;
+}
+.compare-tools .icon:last-child {
+  margin-left: auto;
+}
+.compare-tools .on {
+  background: color-mix(in srgb, var(--accent), transparent 87%);
+}
+.comparison .inspector {
+  background: var(--surface);
+}
+.disk-note {
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--divider);
+}
+.pin-note {
+  background: var(--chrome);
+  color: var(--accent);
+}
+@media (max-width: 1120px) {
+  .toolbar .head-button {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .toolbar .work-button {
+    display: none;
+  }
+  .compare-tools {
+    gap: 3px;
+    padding: 5px;
+  }
+  .compare-tools.working > span,
+  .compare-tools.working > .codicon {
+    display: none;
+  }
+  .compare-tools.working button {
+    padding-inline: 4px;
+  }
+  .compare-tools .check {
+    white-space: normal;
+  }
+  .comparison .disk-note {
+    font-size: 11px;
+  }
+  .popup button {
+    min-height: 28px;
+  }
+}

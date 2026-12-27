@@ -52,7 +52,7 @@ export class Inspection {
   }
   diff(file: Change, ignore: boolean, large: boolean, signal: AbortSignal) {
     const fetch = () => diff(this.g, file, ignore, large, signal)
-    if (large) return fetch()
+    if (large || file.area) return fetch()
     return this.deltas.read(
       JSON.stringify([file.base, file.tip, file.old, file.path, ignore]),
       fetch,

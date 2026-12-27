@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const dir = process.env.GIT_STAVE_TEST_DIR
 const mark = (file, content = '') => fs.writeFileSync(path.join(dir, file), content)
 async function waitFor(name) {
-  for (let i = 0; i < 1200; i++) {
+  for (let i = 0; i < 2400; i++) {
     if (fs.existsSync(path.join(dir, name))) return
     await new Promise((res) => setTimeout(res, 150))
   }

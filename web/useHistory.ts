@@ -662,6 +662,7 @@ export function useHistory(bridge: Bridge) {
     ids,
     names,
     call,
+    cancel: rpc.cancel,
     choose,
     copy,
     close,

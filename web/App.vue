@@ -1,9 +1,20 @@
 <script setup lang="ts">
 import { computed, shallowRef, ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import type { Bridge, Ref as GitRef, Commit, Action, Plan, Response, Summary } from '../src/protocol'
+import type {
+  Bridge,
+  Mutation,
+  Change,
+  Ref as GitRef,
+  Commit,
+  Action,
+  Plan,
+  Response,
+  Summary,
+} from '../src/protocol'
 import { serialize, quote, parse, type Term } from '../src/query'
 import { short, t, locale } from './client'
 import History from './History.vue'
+import ComparisonView, { type Comparison } from './Comparison.vue'
 import Inspector from './Inspector.vue'
 import { useHistory } from './useHistory'
 const p = defineProps<{ bridge: Bridge }>()
@@ -50,6 +61,7 @@ const {
   ids,
   names,
   call,
+  cancel,
   choose,
   copy,
   close,
@@ -140,6 +152,124 @@ function copyMessages() {
       'review'
     )
 }
+const comparing = shallowRef<Comparison>()
+const pinned = ref('')
+const fileMenu = shallowRef<Change>()
+const mutationAction = ref<Mutation['action']>('branch')
+const refName = ref(''),
+  refNote = ref(''),
+  originalName = ref(''),
+  startId = ref('')
+const contained = shallowRef<GitRef[]>()
+const mutationLabel = computed(() =>
+  t(
+    mutationAction.value === 'tag'
+      ? 'Create tag'
+      : mutationAction.value === 'branch'
+        ? 'Create branch'
+        : 'Rename branch'
+  )
+)
+const title = computed(() => {
+  switch (dialog.value) {
+    case 'switch':
+      return t('Branch switch failed')
+    case 'info':
+      return t('Commit details')
+    case 'references':
+      return t('Branches and tags containing commit')
+    case 'compare':
+      return t(comparing.value?.tip ? 'Compare snapshots' : 'Working changes')
+    case 'ref-edit':
+      return mutationLabel.value
+    case 'failure':
+      return t('Operation failed')
+    default:
+      return t('{0} preview', actionName(action.value))
+  }
+})
+const targetId = computed(() =>
+  menu.value === 'reference'
+    ? reference.value?.id
+    : menu.value === 'context'
+      ? context.value?.id
+      : meta.value?.head
+)
+function snapshots(base: string | null, tip: string | null, path?: string, label?: string) {
+  hide()
+  comparing.value = { base, tip, path, title: label }
+  dialog.value = 'compare'
+}
+function pin(id: string) {
+  hide()
+  pinned.value = id
+}
+function showFile(e: MouseEvent, f: Change) {
+  fileMenu.value = f
+  show('fileMenu', e)
+}
+function openHistory(path: string) {
+  hide()
+  pickPath(path)
+}
+function newReference(action: Mutation['action'], id: string, previous = '') {
+  hide()
+  mutationAction.value = action
+  refName.value = originalName.value = previous
+  startId.value = id
+  refNote.value = problem.value = ''
+  dialog.value = 'ref-edit'
+}
+function createReference() {
+  if (!refName.value || writing.value) return
+  const base = { name: refName.value, id: startId.value }
+  const op: Mutation =
+    mutationAction.value === 'rename'
+      ? { ...base, action: 'rename', previous: originalName.value }
+      : mutationAction.value === 'tag'
+        ? { ...base, action: 'tag', annotation: refNote.value }
+        : { ...base, action: 'branch' }
+  writing.value = true
+  problem.value = ''
+  call({ op: 'reference', mutation: op }, (res) => {
+    writing.value = false
+    if (res.type === 'error') {
+      problem.value = res.message
+      return
+    }
+    dismiss()
+    notify(res)
+  })
+}
+function showContaining(id: string) {
+  hide()
+  contained.value = undefined
+  dialog.value = 'references'
+  call({ op: 'refs', id }, (r) => {
+    if (dialog.value !== 'references') return
+    if (r.type === 'refs') contained.value = r.refs
+    else if (r.type === 'error') problem.value = r.message
+  })
+}
+function navigate(id: string) {
+  hide()
+  if (dialog.value) dismiss()
+  locate(id)
+}
+function quick(op: 'jump' | 'stash' | 'fetch' | 'scm') {
+  if (writing.value || switching.value) return
+  hide()
+  if (op === 'fetch') writing.value = true
+  call({ op }, (r) => {
+    if (op === 'fetch') writing.value = false
+    if (r.type === 'error') {
+      problem.value = r.message
+      dialog.value = 'failure'
+    } else if (r.type === 'jump') navigate(r.id)
+    else if (r.type === 'stash') snapshots(r.base, r.id, undefined, r.label)
+    else notify(r)
+  })
+}
 const editing = ref<number[]>([])
 let values: Term[] = []
 const fieldError = ref('')
@@ -208,7 +338,9 @@ function hide() {
 }
 function dismiss() {
   if (writing.value) return
+  if (dialog.value === 'references') cancel('refs')
   dialog.value = ''
+  comparing.value = undefined
   plan.value = undefined
   summary.value = undefined
   message.value = ''
@@ -382,6 +514,7 @@ function keyboard(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     if (dialog.value) dismiss()
     else if (menu.value) hide()
+    else if (pinned.value) pinned.value = ''
     else if (showBack.value) back()
     else if (draft.value || query.value || syntax.value) submit('')
     else if (scope.value !== 'all') scopeTo('all')
@@ -391,6 +524,11 @@ function keyboard(e: KeyboardEvent) {
     return
   }
   if (dialog.value) return
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g' && meta.value) {
+    e.preventDefault()
+    quick('jump')
+    return
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !window.getSelection()?.toString()) {
     e.preventDefault()
     hide()
@@ -422,6 +560,8 @@ function planFor(a: Action) {
   })
 }
 watch(root, () => {
+  pinned.value = ''
+  hide()
   switching.value = false
   writing.value = false
   dismiss()
@@ -481,8 +621,14 @@ function openInfo() {
 const modal = ref<HTMLDialogElement>()
 watch(dialog, async (value) => {
   await nextTick()
-  if (value) modal.value?.showModal()
-  else modal.value?.close()
+  if (value) {
+    if (!modal.value?.open) modal.value?.showModal()
+    if (value === 'ref-edit') {
+      const input = modal.value?.querySelector<HTMLInputElement>('input[name=refName]')
+      input?.focus()
+      input?.select()
+    }
+  } else modal.value?.close()
 })
 onMounted(() => {
   start()
@@ -593,6 +739,22 @@ onUnmounted(() => {
       >
         <Icon name="filter" />
       </button>
+      <button
+        class="icon work-button"
+        :disabled="!meta"
+        :title="t('Working changes')"
+        @click="snapshots(meta!.head || null, null)"
+      >
+        <Icon name="diff" />
+      </button>
+      <button
+        class="icon head-button"
+        :disabled="!meta?.head"
+        :title="t('Go to HEAD')"
+        @click="navigate(meta!.head)"
+      >
+        <Icon name="target" />
+      </button>
       <button class="icon" :title="t('Refresh')" @click="refresh"><Icon name="refresh" /></button>
       <button class="icon" aria-haspopup="menu" :title="t('Layout')" @click="show('layout', $event)">
         <Icon name="layout" />
@@ -602,6 +764,15 @@ onUnmounted(() => {
       </button>
       <div v-if="progress || switching" class="progress"></div>
     </header>
+    <div v-if="pinned" class="conditions pin-note bar">
+      <Icon name="pin" /><span class="fill ellipsis">{{
+        t('Pick a commit or branch to compare with {0}.', short(pinned))
+      }}</span>
+      <button v-if="meta?.head && meta.head !== pinned" class="link" @click="snapshots(pinned, meta!.head)">
+        {{ t('Compare with HEAD') }}
+      </button>
+      <button class="icon" :title="t('Close (Esc)')" @click="pinned = ''"><Icon name="close" /></button>
+    </div>
     <div v-if="query" class="conditions bar">
       <button v-if="showBack" class="back" @click="back">
         <Icon name="arrow-left" />{{ t('Back to results') }}
@@ -742,7 +913,7 @@ onUnmounted(() => {
               @editor="(f) => call({ op: 'editor', file: f })"
               @copy="copy"
               @large="file && preview(file, true)"
-              @filter="pickPath"
+              @file-menu="showFile"
           /></template>
         </History>
         <div v-if="ids.length > 1" class="multi bar">
@@ -761,6 +932,14 @@ onUnmounted(() => {
             @click="compare"
           >
             <Icon name="git-compare" />
+          </button>
+          <button
+            v-if="ids.length === 2"
+            class="icon"
+            :title="t('Compare selected snapshots')"
+            @click="snapshots(ids[0], ids[1])"
+          >
+            <Icon name="diff" />
           </button>
           <button class="icon" :title="t('Copy messages')" @click="copyMessages">
             <Icon name="comment" />
@@ -1037,6 +1216,96 @@ onUnmounted(() => {
           ><input v-model="prefs[col]" type="checkbox" />{{ [t('Author'), t('Date'), 'SHA'][i] }}</label
         >
       </template>
+      <template v-if="menu === 'fileMenu' && fileMenu">
+        <div class="ref-heading bar">
+          <Icon name="file" /><strong class="ellipsis" :title="fileMenu.path">{{ fileMenu.path }}</strong>
+        </div>
+        <button @click="openHistory(fileMenu.path)">
+          <Icon name="history" />{{ t('Show file history') }}
+        </button>
+        <button
+          :disabled="fileMenu.submodule || fileMenu.add < 0"
+          @click="
+            () => {
+              call({ op: 'revision', file: fileMenu! })
+              hide()
+            }
+          "
+        >
+          <Icon name="go-to-file" />{{ t('Open file at revision') }}
+        </button>
+        <button @click="snapshots(fileMenu.tip, null, fileMenu.path)">
+          <Icon name="diff" />{{ t('Compare with working tree') }}
+        </button>
+        <button
+          @click="
+            () => {
+              copy(fileMenu!.path)
+              hide()
+            }
+          "
+        >
+          <Icon name="copy" />{{ t('Copy path') }}
+        </button>
+      </template>
+      <template v-if="menu === 'more'">
+        <button :disabled="!meta?.head" @click="navigate(meta!.head)">
+          <Icon name="target" />{{ t('Go to HEAD') }}
+        </button>
+        <button :disabled="!meta" @click="quick('jump')">
+          <Icon name="search" />{{ t('Go to commit or ref…') }}<kbd>{{ mac ? '⌘ G' : 'Ctrl G' }}</kbd>
+        </button>
+        <button :disabled="!meta" @click="snapshots(meta!.head || null, null)">
+          <Icon name="diff" />{{ t('Working changes') }}
+        </button>
+        <button :disabled="!meta" @click="quick('stash')">
+          <Icon name="archive" />{{ t('Browse stashes…') }}
+        </button>
+        <button :disabled="!meta?.remotes?.length || writing || switching" @click="quick('fetch')">
+          <Icon name="cloud-download" />{{ t('Fetch from remote…') }}
+        </button>
+        <button :disabled="!meta" @click="quick('scm')">
+          <Icon name="source-control" />{{ t('Open Source Control') }}
+        </button>
+      </template>
+      <template
+        v-if="
+          (menu === 'reference' || menu === 'context' || menu === 'more') &&
+          targetId &&
+          (menu !== 'context' || ids.length === 1)
+        "
+      >
+        <hr v-if="menu !== 'context'" />
+        <template v-if="menu !== 'more'">
+          <button v-if="pinned && pinned !== targetId" @click="snapshots(pinned, targetId)">
+            <Icon name="git-compare" />{{ t('Compare with {0}', short(pinned)) }}
+          </button>
+          <button v-if="meta?.head && targetId !== meta.head" @click="snapshots(targetId, meta!.head)">
+            <Icon name="git-compare" />{{ t('Compare with HEAD') }}
+          </button>
+          <button @click="snapshots(targetId, null)">
+            <Icon name="diff" />{{ t('Compare with working tree') }}
+          </button>
+          <button @click="pin(targetId)"><Icon name="pin" />{{ t('Select for comparison') }}</button>
+          <button v-if="menu === 'context'" @click="showContaining(targetId)">
+            <Icon name="list-tree" />{{ t('Branches and tags containing commit') }}
+          </button>
+          <hr />
+        </template>
+        <button :disabled="switching || writing" @click="newReference('branch', targetId)">
+          <Icon name="git-branch-create" />{{ t('Create branch…') }}
+        </button>
+        <button :disabled="switching || writing" @click="newReference('tag', targetId)">
+          <Icon name="tag" />{{ t('Create tag…') }}
+        </button>
+        <button
+          v-if="menu === 'reference' && reference?.kind === 'heads' && reference.name !== 'HEAD'"
+          :disabled="switching || writing"
+          @click="newReference('rename', targetId, reference.name)"
+        >
+          <Icon name="edit" />{{ t('Rename branch…') }}
+        </button>
+      </template>
       <template v-if="menu === 'context' && context">
         <button
           @click="
@@ -1061,6 +1330,26 @@ onUnmounted(() => {
         <button
           @click="
             () => {
+              copy(short(context!.id))
+              hide()
+            }
+          "
+        >
+          <Icon name="copy" />{{ t('Copy short SHA') }}
+        </button>
+        <button
+          @click="
+            () => {
+              call({ op: 'message', id: context!.id })
+              hide()
+            }
+          "
+        >
+          <Icon name="comment" />{{ t('Copy message') }}
+        </button>
+        <button
+          @click="
+            () => {
               if (context) submit('author:' + quote(context.email))
               hide()
             }
@@ -1070,6 +1359,10 @@ onUnmounted(() => {
         </button>
       </template>
       <template v-if="menu === 'more' || menu === 'context'">
+        <hr />
+        <button v-if="ids.length === 2" @click="snapshots(ids[0], ids[1])">
+          <Icon name="diff" />{{ t('Compare selected snapshots') }}
+        </button>
         <button
           :disabled="!ids.length"
           @click="
@@ -1096,27 +1389,105 @@ onUnmounted(() => {
         <button @click="manage"><Icon name="history" />{{ t('Recovery & backups') }}</button>
       </template>
     </div>
-    <dialog ref="modal" aria-labelledby="dialog-title" @cancel.prevent="dismiss">
+    <dialog
+      :class="{ 'compare-modal': dialog === 'compare' }"
+      ref="modal"
+      aria-labelledby="dialog-title"
+      @cancel.prevent="dismiss"
+    >
       <div class="bar modal-head" :class="{ error: dialog === 'switch' }">
-        <strong id="dialog-title" class="fill">{{
-          dialog === 'switch'
-            ? t('Branch switch failed')
-            : dialog === 'info'
-              ? t('Commit details')
-              : t('{0} preview', actionName(action))
-        }}</strong><button class="icon" :disabled="writing" :title="t('Close (Esc)')" @click="dismiss">
+        <strong id="dialog-title" class="fill">{{ title }}</strong><button
+          class="icon"
+          :disabled="writing"
+          :title="t('Close (Esc)')"
+          @click="dismiss"
+        >
           <Icon name="close" />
         </button>
       </div>
-      <div class="modal-content">
+      <ComparisonView
+        v-if="dialog === 'compare' && comparing"
+        :value="comparing"
+        :prefs="prefs"
+        :call="call"
+        :cancel="cancel"
+      />
+      <form
+        v-else-if="dialog === 'ref-edit'"
+        class="modal-content ref-form"
+        @submit.prevent="createReference"
+      >
+        <div class="bar target-label">
+          <Icon name="repo" /><span class="ellipsis">{{ repos.find((r) => r.key === root)?.name }}</span
+          ><span class="mono" :title="startId">{{ short(startId) }}</span>
+        </div>
+        <label
+          >{{ mutationAction === 'tag' ? t('Tag name') : t('Branch name') }}
+          <input
+            v-model="refName"
+            name="refName"
+            required
+            autocomplete="off"
+            spellcheck="false"
+            maxlength="512"
+            :disabled="writing"
+            :placeholder="mutationAction === 'tag' ? 'v1.0.0' : 'feature/…'"
+          />
+        </label>
+        <label v-if="mutationAction === 'tag'"
+          >{{ t('Annotation (optional)')
+          }}<textarea
+            v-model="refNote"
+            rows="3"
+            maxlength="8000"
+            :placeholder="t('Leave blank for a lightweight tag')"
+            :disabled="writing"
+          />
+        </label>
+        <small v-if="mutationAction === 'branch'">{{
+          t('Creating a branch does not switch the working tree.')
+        }}</small>
+        <p v-if="problem" role="alert" class="error">{{ problem }}</p>
+        <div class="actions bar">
+          <button type="button" :disabled="writing" @click="dismiss">{{ t('Cancel') }}</button><button
+            type="submit"
+            class="primary"
+            :disabled="writing || !refName.trim() || refName === originalName"
+          >
+            {{ mutationLabel }}
+          </button>
+        </div>
+      </form>
+      <div v-else-if="dialog === 'references'" class="modal-content">
+        <p v-if="problem" class="error">{{ problem }}</p>
+        <div v-else-if="!contained" class="empty">{{ t('Loading…') }}</div>
+        <div v-else-if="!contained.length" class="empty">{{ t('No matching references') }}</div>
+        <button class="contain-row" v-for="r in contained" :key="refKey(r)" @click="navigate(r.id)">
+          <Icon :name="refIcon(r)" /><span class="ellipsis">{{ r.name }}</span
+          ><span class="mono muted">{{ short(r.id) }}</span>
+        </button>
+      </div>
+      <div v-else class="modal-content">
         <template v-if="dialog === 'info'">
           <p v-if="current">{{ current.author }} &lt;{{ current.email }}&gt; · {{ current.date }}</p>
+          <div v-if="current?.parents.length" class="bar parents">
+            <span class="muted">{{ t('Parents') }}</span>
+            <button
+              v-for="id in current.parents"
+              :key="id"
+              class="mini mono"
+              :title="id"
+              @click="navigate(id)"
+            >
+              {{ short(id) }}<Icon name="arrow-right" />
+            </button>
+          </div>
           <div v-for="(msg, i) in data?.messages" :key="i">
             <span class="mono muted">{{ data?.order[i] }}</span>
             <pre>{{ msg }}</pre>
           </div>
         </template>
-        <pre v-else-if="dialog === 'switch'" class="switch-error">{{ problem }}</pre>
+        <pre v-else-if="dialog === 'switch' || dialog === 'failure'" class="switch-error">{{ problem }}</pre>
         <template v-else-if="problem"
           ><p class="error">{{ problem }}</p>
           <button class="link" @click="manage">{{ t('Recovery & backups') }}</button></template

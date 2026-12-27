@@ -4,6 +4,7 @@ import { short, t, type Prefs } from './client'
 import type { Change, Commit, Review, Response } from '../src/protocol'
 import { parseDiff } from '../src/diff'
 const p = defineProps<{
+  comparison?: boolean
   data?: Review
   commit?: Commit
   file?: Change
@@ -21,7 +22,7 @@ const emit = defineEmits<{
   close: []
   full: []
   large: []
-  filter: [s: string]
+  fileMenu: [event: MouseEvent, file: Change]
 }>()
 const prefs = computed(() => p.prefs)
 const root = ref<HTMLElement>(),
@@ -59,7 +60,10 @@ const code = computed(() => {
   })
 })
 const index = computed(
-  () => p.data?.files.findIndex((f) => f.path === p.file?.path && f.tip === p.file.tip) ?? -1
+  () =>
+    p.data?.files.findIndex(
+      (f) => f.path === p.file?.path && f.tip === p.file.tip && f.status === p.file.status
+    ) ?? -1
 )
 const grouped = computed(() => {
   const files = p.data?.files ?? []
@@ -127,7 +131,7 @@ const summary = computed(() =>
 </script>
 <template>
   <section ref="root" class="inspector">
-    <div class="summary bar">
+    <div v-if="!comparison" class="summary bar">
       <Icon :name="commit ? 'person' : 'git-compare'" />
       <span class="ellipsis summary-title" :title="summary">{{ summary }}</span>
       <button v-if="commit" class="mini mono" :title="t('Copy SHA')" @click="emit('copy', commit.id)">
@@ -191,14 +195,17 @@ const summary = computed(() =>
             <template v-if="!hide.has(key)">
               <button
                 v-for="f in files"
-                :key="f.tip + f.path"
+                :key="f.tip + f.status + f.path"
                 tabindex="-1"
                 class="file"
-                :class="{ active: f.path === file?.path && f.tip === file.tip, indent: key }"
+                :class="{
+                  active: f.path === file?.path && f.tip === file.tip && f.status === file.status,
+                  indent: key,
+                }"
                 :title="name(f)"
                 @click="emit('pick', f)"
                 @dblclick="emit('editor', f)"
-                @contextmenu.prevent="emit('filter', f.path)"
+                @contextmenu.prevent="!comparison && emit('fileMenu', $event, f)"
               >
                 <span class="status mono" :class="f.status">{{ f.status }}</span>
                 <span class="ellipsis fill filename">{{ key ? f.path.split('/').pop() : f.path }}</span>
@@ -239,6 +246,31 @@ const summary = computed(() =>
               name(file)
             }}</span></template
           >
+          <button
+            v-if="!comparison"
+            class="icon"
+            :title="t('File actions')"
+            aria-haspopup="menu"
+            @click="emit('fileMenu', $event, file)"
+          >
+            <Icon name="ellipsis" />
+          </button>
+          <button
+            v-else-if="!file.area"
+            class="icon"
+            :title="t('Open in editor')"
+            @click="emit('editor', file)"
+          >
+            <Icon name="go-to-file" />
+          </button>
+          <button
+            v-if="comparison && !collapsed"
+            class="icon"
+            :title="t('Copy path')"
+            @click="emit('copy', file.path)"
+          >
+            <Icon name="copy" />
+          </button>
           <span class="muted">{{ index + 1 }} / {{ data.files.length }}</span>
           <button class="icon" :disabled="index <= 0" :title="t('Previous file')" @click="delta(-1)">
             <Icon name="arrow-up" />
@@ -260,7 +292,11 @@ const summary = computed(() =>
             <Icon name="whitespace" />
           </button>
         </div>
-        <div v-if="patch && patch.status !== 'ok'" class="empty">
+        <div v-if="file.status === '?'" class="empty">
+          {{ t('Untracked file')
+          }}<button class="link" @click="emit('editor', file)">{{ t('Open Source Control') }}</button>
+        </div>
+        <div v-else-if="patch && patch.status !== 'ok'" class="empty">
           <span>{{
             patch.status === 'large'
               ? t('Large diff')

@@ -19,6 +19,10 @@
 
 仅发布作业拥有申请短期 OIDC 身份的权限。无需配置长期令牌。仓库管理员应限制可推送版本标签和修改工作流的人员。
 
+## 发布者名称
+
+包内作者为 `codemarker`。Marketplace 扩展 ID 的前缀始终使用 `codemarker0`，保持现有安装的更新渠道。商店展示名由发布者资料中的 Name 字段管理。修改包内作者不会更新商店展示名。参见[微软发布者说明](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#create-a-publisher)。
+
 ## 发布版本
 
 在已合并目标代码的 `master` 上执行以下命令。后续发布可使用 `npm version patch` 或 `minor` 生成新版本和对应的标签。

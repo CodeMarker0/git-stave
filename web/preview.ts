@@ -75,6 +75,7 @@ const meta: Meta = {
   branch: params.has('long') ? 'feature/' + 'very-long-branch-name/'.repeat(5) + 'dev' : 'main',
   head: hash(0),
   shallow: false,
+  remotes: params.has('long') ? [] : ['origin'],
   me: 'alex.li@example.org',
   refs: [
     { name: 'main', kind: 'heads', id: hash(0), upstream: 'refs/remotes/origin/main' },
@@ -149,7 +150,8 @@ const bridge: Bridge = {
     return () => {}
   },
   post({ id, req }) {
-    const emit = (res: Response, delay = 8) => setTimeout(() => send({ id, res }), delay)
+    const emit = (res: Response, delay = 8) =>
+      setTimeout(() => send({ id, res: structuredClone(res) }), delay)
     switch (req.op) {
       case 'init':
         return emit({ type: 'init', repos: [{ name: 'atlas-service', key: 'preview' }], locale })
@@ -189,6 +191,27 @@ const bridge: Bridge = {
           meta.refs.push({ name: branch, kind: 'heads', id: req.id })
         return emit({ type: 'switched', branch })
       }
+      case 'compare': {
+        const data = mockReview([req.tip ?? hash(0)])
+        data.files = data.files.map((f) => ({ ...f, area: req.area, base: req.base }))
+        if (req.area === 'staged') data.files = data.files.slice(0, 2)
+        if (req.area === 'unstaged') data.files = data.files.slice(2)
+        return emit({ type: 'comparison', data, base: req.common ? hash(7) : req.base })
+      }
+      case 'reference': {
+        const op = req.mutation
+        if (meta.refs.some((r) => r.name === op.name))
+          return emit({ type: 'error', message: translate(locale, 'This name is already in use.') })
+        if (op.action === 'rename') meta.refs = meta.refs.filter((r) => r.name !== op.previous)
+        meta.refs.push({ kind: op.action === 'tag' ? 'tags' : 'heads', name: op.name, id: op.id })
+        return emit({ type: 'notice', text: op.name, refresh: true })
+      }
+      case 'jump':
+        return emit({ type: 'jump', id: hash(8) })
+      case 'refs':
+        return emit({ type: 'refs', refs: meta.refs.slice(0, 3) })
+      case 'stash':
+        return emit({ type: 'stash', id: hash(2), base: hash(3), label: 'stash@{0} · Retry timeout' })
       case 'authors':
         return emit({ type: 'authors', names: [...new Set(commits.map((c) => c.author))] })
       case 'review':

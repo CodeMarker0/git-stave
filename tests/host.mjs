@@ -530,6 +530,71 @@ try {
       console.log(
         'Verified cancelled, blocked and successful remote checkout, upstream and mixed index changes'
       )
+      // Exercise comparisons and ref creation from the shipped Webview.
+      const originalStatus = git('status', '--porcelain', '-z')
+      const originalIndex = git('write-tree')
+      const working = f.locator('.comparison')
+      const dismissModal = async () => {
+        await f.locator('.modal-head button').click()
+        await f.locator('dialog').waitFor({ state: 'hidden' })
+      }
+      await f.locator('.toolbar [title="More actions"]').click()
+      await f.locator('.popup.more').getByText('Working changes', { exact: true }).click()
+      await working.locator('.line.plus').filter({ hasText: 'unstaged' }).first().waitFor({ timeout: 15000 })
+      await working.getByText('Staged', { exact: true }).click()
+      await working.locator('.line.plus').filter({ hasText: 'index' }).first().waitFor({ timeout: 15000 })
+      await working.getByText('Unstaged', { exact: true }).click()
+      await working.locator('.line.minus').filter({ hasText: 'index' }).first().waitFor({ timeout: 15000 })
+      await working.locator('.line.plus').filter({ hasText: 'unstaged' }).first().waitFor()
+      await page.screenshot({ path: join(screen, 'host-working.png') })
+      await dismissModal()
+      await f.locator('.scope').first().click()
+      await f.locator('.scope-option [title="origin/dev"]').click({ button: 'right' })
+      await f.locator('.popup.reference').getByText('Compare with HEAD').click()
+      await working
+        .locator('.line.plus')
+        .filter({ hasText: 'batch = 17' })
+        .first()
+        .waitFor({ timeout: 15000 })
+      await working.locator('[title="Swap sides"]').click()
+      await working
+        .locator('.line.minus')
+        .filter({ hasText: 'batch = 17' })
+        .first()
+        .waitFor({ timeout: 15000 })
+      await dismissModal()
+      const addRef = async (kind, name, cancel) => {
+        await f.locator('.toolbar [title="More actions"]').click()
+        await f
+          .locator('.popup.more')
+          .getByText('Create ' + kind + '…')
+          .click()
+        await f.locator('input[name=refName]').fill(name)
+        if (kind === 'tag') await f.locator('.ref-form textarea').fill('Release review note')
+        await f.locator('.ref-form .primary').click()
+        const answer = cancel ? 'Cancel' : 'Create ' + kind
+        await page
+          .locator('.monaco-dialog-box .monaco-button')
+          .filter({ hasText: answer })
+          .first()
+          .click({ timeout: 15000 })
+        await f.locator('dialog').waitFor({ state: 'hidden', timeout: 20000 })
+      }
+      await addRef('branch', 'topic/cancelled', true)
+      assert.equal(git('branch', '--list', 'topic/cancelled'), '')
+      await addRef('branch', 'topic/发布', false)
+      assert.equal(git('rev-parse', 'refs/heads/topic/发布'), cleanHead)
+      await addRef('tag', 'trial-v3', false)
+      assert.equal(git('cat-file', '-t', 'refs/tags/trial-v3'), 'tag')
+      assert.equal(git('rev-parse', 'trial-v3^{}'), cleanHead)
+      assert.equal(git('rev-parse', 'HEAD'), cleanHead)
+      assert.equal(git('branch', '--show-current'), 'main')
+      assert.equal(git('status', '--porcelain', '-z'), originalStatus)
+      assert.equal(git('write-tree'), originalIndex)
+      git('fsck', '--full')
+      console.log(
+        'Verified live working tree, index, snapshot reversal, branch and annotated tag creation, cancellation and integrity'
+      )
     }
   }
   writeFileSync(join(dir, 'done'), '')

@@ -14,7 +14,8 @@ import {
 } from './git/branches'
 import { Operations, type Backup } from './git/operations'
 import { metadata, history, authors } from './git/history'
-import { patch } from './git/review'
+import { patch, compareSnapshots, items } from './git/review'
+import { containing, resolveCommit, updateReference, fetchBranches, stashes } from './git/references'
 import { savePatch } from './git/export'
 import { summarize } from './summary'
 import { Inspection } from './git/inspection'
@@ -132,9 +133,10 @@ export function activate(context: v.ExtensionContext) {
   }
   let activeInspection: { root: string; session: Inspection } | undefined
   const changeKey = (f: Change) =>
-    JSON.stringify([f.tip, f.base, f.path, f.old, f.status, f.add, f.del, f.submodule])
+    JSON.stringify([f.tip, f.base, f.path, f.old, f.status, f.add, f.del, f.submodule, f.area])
   const jobs = new Map<number, AbortController>()
-  let files = new Set<string>()
+  let files = new Set<string>(),
+    comparisonFiles = new Set<string>()
   const cancel = () => {
     discardWarm()
     for (const job of jobs.values()) job.abort()
@@ -189,7 +191,7 @@ export function activate(context: v.ExtensionContext) {
     }),
     v.workspace.onDidCloseTextDocument((doc) => docs.delete(doc.uri.toString()))
   )
-  async function editor(g: Git, f: Change, signal: AbortSignal) {
+  async function editor(g: Git, f: Change, signal: AbortSignal, revision = false) {
     const blob = (rev: string | null, file: string, side: string) => {
       const uri = v.Uri.from({
         scheme: 'git-stave-blob',
@@ -206,6 +208,13 @@ export function activate(context: v.ExtensionContext) {
       return uri
     }
     if (f.submodule || f.add < 0) throw Error(t('Use the in-panel patch for submodules or binary files.'))
+    if (revision) {
+      const deleted = f.status === 'D'
+      const uri = blob(deleted ? f.base : f.tip, deleted ? f.old : f.path, 'revision')
+      signal.throwIfAborted()
+      await v.window.showTextDocument(uri, { preview: true })
+      return
+    }
     const left = blob(f.status === 'A' ? null : f.base, f.old, 'left')
     const right = blob(f.status === 'D' ? null : f.tip, f.path, 'right')
     signal.throwIfAborted()
@@ -261,7 +270,112 @@ export function activate(context: v.ExtensionContext) {
       const m = states.get(root)
       if (!m || activeInspection?.root !== root) throw Error(t('Refresh repository'))
       const inspection = activeInspection.session
+      const guardWrite = () => {
+        signal.throwIfAborted()
+        if (activeInspection?.root !== root) throw Error(t('Repository closed'))
+        manager(root, g).checkEditor()
+      }
       switch (req.op) {
+        case 'scm':
+          await v.commands.executeCommand('workbench.view.scm')
+          break
+        case 'compare': {
+          const result = await compareSnapshots(g, req.base, req.tip, req.area, req.common, signal)
+          signal.throwIfAborted()
+          comparisonFiles = new Set(result.data.files.map((f) => root + changeKey(f)))
+          return emit({ type: 'comparison', ...result })
+        }
+        case 'refs':
+          return emit({ type: 'refs', refs: await containing(g, m, req.id, signal) })
+        case 'message': {
+          const [commit] = await items(g, [req.id], signal)
+          signal.throwIfAborted()
+          await v.env.clipboard.writeText(commit.message)
+          return emit({ type: 'notice', text: t('Commit message copied'), refresh: false })
+        }
+        case 'jump': {
+          const value = await v.window.showInputBox({
+            title: t('Go to commit or ref…'),
+            prompt: t('Enter a commit hash, branch or tag'),
+          })
+          if (!value) return emit({ type: 'notice', text: '', refresh: false })
+          return emit({ type: 'jump', id: await resolveCommit(g, m, value, signal) })
+        }
+        case 'stash': {
+          const list = await stashes(g, signal)
+          if (!list.length)
+            return emit({ type: 'notice', text: t('No stashes in this repository.'), refresh: false })
+          const choice = await v.window.showQuickPick(list, { title: t('Browse stashes…') })
+          if (!choice) return emit({ type: 'notice', text: '', refresh: false })
+          return emit({
+            type: 'stash',
+            id: choice.id,
+            base: choice.base,
+            label: choice.label + ' · ' + choice.description,
+          })
+        }
+        case 'reference': {
+          const op = req.mutation
+          const label = t(
+            op.action === 'branch' ? 'Create branch' : op.action === 'rename' ? 'Rename branch' : 'Create tag'
+          )
+          const changed = await updateReference(g, m, op, signal, guardWrite, async (title) => {
+            const message =
+              op.action === 'rename'
+                ? t('Rename {0} to {1}?', op.previous, op.name)
+                : t('Create {0} at {1}?', op.name, op.id.slice(0, 10))
+            const detail = [
+              g.cwd,
+              op.id.slice(0, 12) + ' · ' + title.slice(0, 140),
+              op.action === 'tag'
+                ? op.annotation.slice(0, 350)
+                : t('The working tree will stay on its current commit.'),
+            ]
+              .filter(Boolean)
+              .join('\n')
+            return (await v.window.showWarningMessage(message, { modal: true, detail }, label)) === label
+          })
+          if (!changed) return emit({ type: 'notice', text: t('Cancelled'), refresh: false })
+          return emit({
+            type: 'notice',
+            text: t(
+              op.action === 'branch'
+                ? 'Branch created · {0}'
+                : op.action === 'rename'
+                  ? 'Branch renamed · {0}'
+                  : 'Tag created · {0}',
+              op.name
+            ),
+            refresh: true,
+          })
+        }
+        case 'fetch': {
+          const names = m.remotes ?? []
+          if (!names.length) throw Error(t('No remote configured.'))
+          const name =
+            names.length === 1
+              ? names[0]
+              : await v.window.showQuickPick(names, { title: t('Fetch from remote…') })
+          const label = t('Fetch')
+          if (
+            !name ||
+            (await v.window.showWarningMessage(
+              t('Fetch branches from {0}?', name),
+              {
+                modal: true,
+                detail: g.cwd + '\n' + t('Updates remote-tracking refs without merging or pruning.'),
+              },
+              label
+            )) !== label
+          )
+            return emit({ type: 'notice', text: t('Cancelled'), refresh: false })
+          await v.window.withProgress(
+            { location: v.ProgressLocation.Notification, title: brand + ' · ' + label + ' · ' + name },
+            () => fetchBranches(g, m, name, guardWrite)
+          )
+          return emit({ type: 'notice', text: t('Fetched {0}', name), refresh: true })
+        }
+
         case 'switch': {
           const source = m.refs.find((r) => r.name === req.name && r.kind === req.kind && r.id === req.id)
           if (!source) throw Error(t('Refresh repository'))
@@ -301,13 +415,7 @@ export function activate(context: v.ExtensionContext) {
             if (!pick) return cancelled()
             dest = pick.choice
           }
-          const ops = manager(root, g)
-          const guard = () => {
-            signal.throwIfAborted()
-            if (activeInspection?.root !== root) throw Error(t('Repository closed'))
-            ops.checkEditor()
-          }
-          const ok = await switchBranch(g, m, dest, signal, guard, async (dirty) => {
+          const ok = await switchBranch(g, m, dest, signal, guardWrite, async (dirty) => {
             const label = t('Switch branch')
             const detail = [
               g.cwd,
@@ -353,11 +461,15 @@ export function activate(context: v.ExtensionContext) {
           return emit({ type: 'review', data })
         }
         case 'diff':
+        case 'revision':
         case 'editor': {
-          if (!files.has(root + changeKey(req.file))) throw Error(t('Reselect the commit.'))
+          const key = root + changeKey(req.file)
+          if (!files.has(key) && !comparisonFiles.has(key)) throw Error(t('Reselect the commit.'))
+          if (req.file.status === '?' || (req.file.area && req.op !== 'diff'))
+            throw Error(t('Open a saved revision instead of an untracked file.'))
           if (req.op === 'diff')
             return emit({ type: 'diff', ...(await inspection.diff(req.file, req.ignore, req.large, signal)) })
-          await editor(g, req.file, signal)
+          await editor(g, req.file, signal, req.op === 'revision')
           break
         }
         case 'copy':
@@ -473,6 +585,7 @@ export function activate(context: v.ExtensionContext) {
       cancel()
       states.clear()
       files.clear()
+      comparisonFiles.clear()
       activeInspection = undefined
       managers.clear()
       ready = false
@@ -792,6 +905,7 @@ export function activate(context: v.ExtensionContext) {
           if (activeInspection?.root === key) {
             activeInspection = undefined
             files.clear()
+            comparisonFiles.clear()
           }
           cache = undefined
           if (panel && ready) void init().catch((e) => send({ type: 'error', message: error(e) }))

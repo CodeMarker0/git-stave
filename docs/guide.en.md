@@ -16,7 +16,7 @@ On first use, the Git Stave walkthrough shows you how to open the graph, find a 
 
 Open a trusted Git repository and click **Git Stave** on the left side of the status bar to open the commit graph. Click it again to return to the same tab. You can also run **Git Stave: Open Commit Graph** from the Command Palette or click the graph icon in the Source Control toolbar.
 
-Git Stave uses the Git installation on the workspace host. It does not run Git in untrusted workspaces, fetch, push, build a background index or collect telemetry.
+Git Stave uses the Git installation on the workspace host. Git runs only in trusted workspaces. Fetch is manual. Git Stave does not push, build a background index or collect telemetry.
 
 **Language** follows the VS Code display language. Chinese language packs use Simplified Chinese. All other languages use English. Run **Configure Display Language** and restart VS Code to change languages. Commit messages, file contents and Git's own diagnostics are shown as received.
 
@@ -27,6 +27,27 @@ Right-click a branch in the graph, branch navigator or toolbar dropdown and choo
 - **Remote branches.** For `origin/dev`, Git Stave reuses a local tracking branch and keeps its unpushed commits. Choose between multiple tracking branches if needed. If none exists, it creates `dev` or prompts for another name when taken. Switching uses local refs and does not fetch or pull.
 - **Uncommitted work.** Save open editors first. Git carries compatible changes across the switch and blocks overwrites. If blocked, review the file paths and commit, stash or move those changes yourself. Git Stave never forces a switch or automatically stashes your work.
 - **Tags.** Click a tag in the graph to choose **Go to commit** or **Filter history**. Click × next to the branch or tag to remove only that filter. You can also press `Esc` when no menu or other query is active.
+
+## Compare versions and working changes
+
+- **Two commits.** Right-click the first commit and choose **Select for comparison**. Right-click the second and choose **Compare with …**. Alternatively, Ctrl-click or ⌘-click two commits, then choose **Compare selected snapshots**. This compares the actual endpoints, even on different branches. Swap sides or start from the common ancestor to focus on changes on the right.
+- **Branches and tags.** Click a ref and choose **Compare with HEAD** or **Compare with working tree**. Double-click a changed text file between two committed versions for a native diff.
+- **Local files.** Open **More actions → Working changes**. Working tree and Staged compare against the selected revision, which defaults to HEAD. Unstaged compares disk with the index. Save edits and refresh. Untracked files appear with a `?` and a link to Source Control.
+- **Stashes.** Choose **More actions → Browse stashes**. Tracked changes and separately saved untracked files appear as distinct entries. Previewing a stash never applies or drops it.
+
+![Working changes with separate working tree, staged and unstaged views](images/working-en.png)
+
+## Create branches and tags
+
+Right-click a commit or ref, choose **Create branch** or **Create tag**, enter the name, then verify the repository and starting commit in VS Code. Creating a branch keeps the current checkout. Use the local branch menu to rename a branch. Existing names are protected. Enter a message for an annotated tag or leave it blank for a lightweight tag by default. Git signing settings still apply.
+
+In **More actions → Fetch from remote**, choose a configured remote and confirm to update its remote-tracking branches. Git Stave does not fetch automatically, merge, push, prune or switch the working tree during a fetch. Git on the workspace host handles network access and authentication.
+
+## Jump to commits and open previous versions
+
+Press `Ctrl+G` or `⌘G` for a SHA, branch or tag. Disambiguate names with `refs/heads/dev` or `refs/tags/dev`. Right-click a commit to list containing branches and tags, copy the short SHA or copy its full message. With the history list focused, `Ctrl+C` or `⌘C` copies the selected full hashes. Click a parent ID in commit details to jump to it.
+
+Right-click a changed file for **Show file history**, **Open file at revision**, **Compare with working tree** or **Copy path**. Historical documents are read-only. For a deletion the previous version opens.
 
 ## Search commits
 

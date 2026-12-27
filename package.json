@@ -3,7 +3,8 @@
   "displayName": "Git Stave",
   "icon": "media/icon.png",
   "publisher": "codemarker0",
-  "version": "0.2.0",
+  "author": "codemarker",
+  "version": "0.3.0",
   "description": "%description%",
   "repository": {
     "type": "git",

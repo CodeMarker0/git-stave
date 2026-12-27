@@ -207,6 +207,16 @@ function position() {
 }
 defineExpose({ go, restore, position })
 function key(e: KeyboardEvent) {
+  if (
+    (e.metaKey || e.ctrlKey) &&
+    e.key.toLowerCase() === 'c' &&
+    p.selected.size &&
+    !window.getSelection()?.toString()
+  ) {
+    e.preventDefault()
+    emit('copy', [...p.selected].join('\n'))
+    return
+  }
   if (!p.rows.length || e.altKey || e.metaKey || e.ctrlKey) return
   const i = selectedIndex.value
   const index =

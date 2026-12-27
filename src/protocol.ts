@@ -29,7 +29,24 @@ const meta = z.object({
   shallow: z.boolean(),
   me: z.string(),
 })
+const area = z.enum(['working', 'staged', 'unstaged'])
+const mutation = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('branch'), id: oid, name: z.string().min(1).max(512) }),
+  z.object({
+    action: z.literal('tag'),
+    id: oid,
+    name: z.string().min(1).max(512),
+    annotation: z.string().max(8000),
+  }),
+  z.object({
+    action: z.literal('rename'),
+    id: oid,
+    name: z.string().min(1).max(512),
+    previous: z.string().min(1).max(4096),
+  }),
+])
 const change = z.object({
+  area: area.optional(),
   path: pathName,
   old: pathName,
   status: z.string(),
@@ -75,6 +92,21 @@ export const request = z.discriminatedUnion('op', [
   z.object({ op: z.literal('meta') }),
   z.object({ op: z.literal('authors') }),
   z.object({
+    op: z.literal('compare'),
+    base: oid.nullable(),
+    tip: oid.nullable(),
+    area: area.optional(),
+    common: z.boolean(),
+  }),
+  z.object({ op: z.literal('refs'), id: oid }),
+  z.object({ op: z.literal('reference'), mutation }),
+  z.object({ op: z.literal('jump') }),
+  z.object({ op: z.literal('stash') }),
+  z.object({ op: z.literal('fetch') }),
+  z.object({ op: z.literal('scm') }),
+  z.object({ op: z.literal('revision'), file: change }),
+  z.object({ op: z.literal('message'), id: oid }),
+  z.object({
     op: z.literal('switch'),
     kind: z.enum(['heads', 'remotes']),
     name: z.string().min(1).max(4096),
@@ -108,6 +140,10 @@ export const response = z.discriminatedUnion('type', [
     target: target.optional(),
   }),
   z.object({ type: z.literal('meta'), meta }),
+  z.object({ type: z.literal('refs'), refs: z.array(ref) }),
+  z.object({ type: z.literal('jump'), id: oid }),
+  z.object({ type: z.literal('stash'), id: oid, base: oid.nullable(), label: z.string() }),
+  z.object({ type: z.literal('comparison'), data: review, base: oid.nullable() }),
   z.object({ type: z.literal('authors'), names: z.array(z.string()) }),
   z.object({ type: z.literal('rows'), rows: z.array(commit), done: z.boolean(), more: z.boolean() }),
   z.object({ type: z.literal('review'), data: review }),
@@ -123,6 +159,8 @@ export const response = z.discriminatedUnion('type', [
   z.object({ type: z.literal('error'), message: z.string() }),
 ])
 export const reply = z.object({ id: num, res: response })
+export type Area = z.infer<typeof area>
+export type Mutation = z.infer<typeof mutation>
 export type Commit = z.infer<typeof commit>
 export type Ref = z.infer<typeof ref>
 export type Meta = z.infer<typeof meta>

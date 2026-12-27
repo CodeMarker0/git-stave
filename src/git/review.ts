@@ -1,7 +1,7 @@
 import { linearOrder } from '../selection'
 import { createHash } from 'node:crypto'
 import { Git, TooLarge } from './cli'
-import { oid, type Change, type Review } from '../protocol'
+import { oid, type Area, type Change, type Review } from '../protocol'
 
 export type Item = { id: string; parents: string[]; message: string; tree: string }
 export async function items(g: Git, ids: string[], signal?: AbortSignal) {
@@ -39,8 +39,20 @@ const diffArgs = (base: string | null, tip: string) => [
   base ?? emptyTree(tip),
   tip,
 ]
-async function files(g: Git, base: string | null, tip: string, signal?: AbortSignal) {
-  const args = diffArgs(base, tip)
+function argsFor(base: string | null, tip: string, area?: Area) {
+  if (!area) return diffArgs(base, tip)
+  return [
+    'diff',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--ignore-submodules=none',
+    '-M',
+    ...(area === 'staged' ? ['--cached'] : []),
+    ...(area === 'unstaged' ? [] : [base ?? emptyTree(tip)]),
+  ]
+}
+async function files(g: Git, base: string | null, tip: string, signal?: AbortSignal, area?: Area) {
+  const args = argsFor(base, tip, area)
   const data = (await g.run([...args, '--raw', '--numstat', '-z', '--'], { signal })).split('\0')
   const out: Change[] = []
   let i = 0
@@ -49,7 +61,17 @@ async function files(g: Git, base: string | null, tip: string, signal?: AbortSig
     const old = data[i++],
       status = code[0],
       path = status === 'R' || status === 'C' ? data[i++] : old
-    out.push({ old, path, status, base, tip, submodule: a === '160000' || b === '160000', add: -1, del: -1 })
+    out.push({
+      old,
+      path,
+      status,
+      base,
+      tip,
+      ...(area ? { area } : {}),
+      submodule: a === '160000' || b === '160000',
+      add: -1,
+      del: -1,
+    })
   }
   const byPath = new Map(out.map((f) => [f.path, f]))
   while (data[i]) {
@@ -68,6 +90,45 @@ async function files(g: Git, base: string | null, tip: string, signal?: AbortSig
     }
   }
   return out
+}
+export async function compareSnapshots(
+  g: Git,
+  base: string | null,
+  tip: string | null,
+  area: Area | undefined,
+  common: boolean,
+  signal?: AbortSignal
+) {
+  if (Boolean(tip) === Boolean(area) || (common && (!base || !tip))) throw Error(g.t('Invalid selection'))
+  if (base) oid.parse(base)
+  if (tip) oid.parse(tip)
+  if (common) {
+    const ancestor = await g.line(['merge-base', base!, tip!], { signal, ok: [1] })
+    if (!ancestor) throw Error(g.t('No common ancestor found.'))
+    base = ancestor
+  }
+  if (area && (await g.line(['ls-files', '-u', '-z'], { signal })))
+    throw Error(g.t('Resolve conflicts in Source Control first.'))
+  const right = tip ?? base ?? (await g.line(['hash-object', '-t', 'tree', '--stdin'], { input: '', signal }))
+  const changes = await files(g, base, right, signal, area)
+  if (area === 'working' || area === 'unstaged') {
+    const names = await g.run(['ls-files', '--others', '--exclude-standard', '-z'], { signal })
+    for (const path of names.split('\0'))
+      if (path)
+        changes.push({
+          area,
+          old: path,
+          path,
+          base,
+          tip: right,
+          status: '?',
+          add: -1,
+          del: -1,
+          submodule: false,
+        })
+  }
+  const data: Review = { linear: true, files: changes, messages: [], order: [] }
+  return { data, base }
 }
 export async function review(g: Git, ids: string[], parent = 0, signal?: AbortSignal): Promise<Review> {
   const selected = await items(g, ids, signal)
@@ -108,7 +169,7 @@ export async function diff(g: Git, f: Change, ignore: boolean, large: boolean, s
   if (f.add < 0 && !large) return { status: 'binary', text: '' } as const
   try {
     const args = [
-      ...diffArgs(f.base, f.tip),
+      ...argsFor(f.base, f.tip, f.area),
       '-p',
       '--unified=4',
       ...(ignore ? ['-w'] : []),
