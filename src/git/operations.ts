@@ -42,7 +42,7 @@ const actions = [
   'BISECT_LOG',
   'index.lock',
 ] as const
-async function markers(g: Git) {
+export async function markers(g: Git) {
   const dir = await g.line(['rev-parse', '--absolute-git-dir'])
   const result = new Set<string>()
   await Promise.all(
@@ -57,7 +57,7 @@ async function markers(g: Git) {
   )
   return result
 }
-async function exclusive<T>(g: Git, run: () => Promise<T>) {
+export async function exclusive<T>(g: Git, run: () => Promise<T>) {
   await g.checkRoot()
   const common = await realpath(resolve(g.cwd, await g.line(['rev-parse', '--git-common-dir'])))
   if (locks.has(common)) throw Error(g.t('A write is already in progress.'))
@@ -95,7 +95,7 @@ async function ancestor(g: Git, a: string, b: string) {
     throw e
   }
 }
-async function collisions(g: Git, order: string[], restore?: string) {
+export async function collisions(g: Git, order: string[], restore?: string) {
   const ignored = (
     await g.run(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'])
   )
@@ -108,17 +108,28 @@ async function collisions(g: Git, order: string[], restore?: string) {
         ['diff-tree', '--stdin', '--root', '-r', '--no-commit-id', '--no-renames', '--name-only', '-z'],
         { input: order.join('\n') + '\n' }
       )
-  const paths = changed
-    .split('\0')
-    .filter(Boolean)
-    .map((p) => p.toLowerCase())
-  if (
-    ignored.some((f) => {
-      const a = f.toLowerCase().replace(/\/$/, '')
-      return paths.some((b) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/'))
+  // Match file/directory replacements in either direction without a quadratic scan.
+  const paths = new Set<string>(),
+    directories = new Set<string>()
+  function prefixes(path: string, match: (prefix: string) => boolean) {
+    for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1))
+      if (match(path.slice(0, i))) return true
+    return false
+  }
+  for (const file of changed.split('\0')) {
+    if (!file) continue
+    const path = file.toLowerCase()
+    paths.add(path)
+    prefixes(path, (dir) => {
+      directories.add(dir)
+      return false
     })
-  )
-    throw Error(g.t('An ignored file may be overwritten. Move it first.'))
+  }
+  for (const file of ignored) {
+    const path = file.toLowerCase().replace(/\/$/, '')
+    if (paths.has(path) || directories.has(path) || prefixes(path, (dir) => paths.has(dir)))
+      throw Error(g.t('An ignored file may be overwritten. Move it first.') + '\n' + file)
+  }
 }
 async function localOnly(g: Git, branch: string, first: Item) {
   const upstream = await g.line(['for-each-ref', '--format=%(upstream)', 'refs/heads/' + branch])
@@ -262,6 +273,9 @@ export class Operations {
     readonly ledger: Ledger,
     private readonly guard: () => void = () => {}
   ) {}
+  checkEditor() {
+    this.guard()
+  }
   async preview(action: Action, ids: string[], signal?: AbortSignal) {
     this.guard()
     const info = await prepare(this.git, action, ids, signal)
@@ -386,7 +400,8 @@ export class Operations {
     return exclusive(g, async () => {
       this.guard()
       const entry = this.ledger.read().find((r) => r.ref === ref)
-      if (!entry || !/^refs\/git-stave\/backups\/\d+-[0-9a-f]{8}$/.test(ref)) throw Error(g.t('Invalid backup'))
+      if (!entry || !/^refs\/git-stave\/backups\/\d+-[0-9a-f]{8}$/.test(ref))
+        throw Error(g.t('Invalid backup'))
       const b = { ...entry }
       const head = await g.line(['rev-parse', 'HEAD'])
       if ((await currentBranch(g)) !== b.branch || (await g.line(['rev-parse', ref])) !== b.before)

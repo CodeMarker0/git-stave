@@ -11,8 +11,9 @@ Trace a line of code to its commit and review the diff alongside the Git graph i
 Open a trusted Git repository and click **Git Stave** on the left side of the status bar to open the commit graph. You can also run **Git Stave: Open Commit Graph** from the Command Palette.
 
 - **Inspect a commit.** Click a row to see its files and diff directly below it. Click again to collapse.
+- **Switch branches.** Right-click a branch such as `origin/dev` and choose **Check out**. Git Stave reuses a local tracking branch or creates one.
 - **Trace a line.** Right-click a committed line and choose **Show Line in Commit Graph**.
-- **Review a range.** Shift-click to see the combined diff. Double-click a file to open the diff editor.
+- **Review a range.** Shift-click for the combined diff. Ctrl-click or ⌘-click to select individual commits, then press `Enter` to compare.
 - **Organize commits.** Preview Squash, Cherry-pick or Revert. Git Stave [backs up HEAD](docs/guide.en.md#backups-and-recovery) before writing.
 
 ## Combine search filters

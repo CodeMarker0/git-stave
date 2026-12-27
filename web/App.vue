@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import type { Bridge, Commit, Action, Plan, Response, Summary } from '../src/protocol'
+import type { Bridge, Ref as GitRef, Commit, Action, Plan, Response, Summary } from '../src/protocol'
 import { serialize, quote, parse, type Term } from '../src/query'
 import { short, t, locale } from './client'
 import History from './History.vue'
@@ -17,6 +17,7 @@ const {
   small,
   prefs,
   scope,
+  reasons,
   input,
   query,
   filters,
@@ -79,6 +80,66 @@ const bar = ref<HTMLInputElement>(),
   x = ref(0),
   y = ref(0),
   context = ref<Commit>()
+const reference = shallowRef<GitRef>()
+const refChoices = shallowRef<GitRef[]>([])
+const switching = ref(false)
+const refKey = (r: GitRef) => 'refs/' + r.kind + '/' + r.name
+const isCurrent = (r: GitRef) => r.kind === 'heads' && (r.name === meta.value?.branch || r.name === 'HEAD')
+function checkedOut(r: GitRef) {
+  if (r.kind !== 'remotes') return isCurrent(r)
+  const local = meta.value?.refs.filter((x) => x.kind === 'heads' && x.upstream === refKey(r)) ?? []
+  return local.length === 1 && isCurrent(local[0])
+}
+const refIcon = (r: GitRef) => (r.kind === 'tags' ? 'tag' : r.kind === 'remotes' ? 'cloud' : 'git-branch')
+function referenceMenu(e: MouseEvent, r: GitRef) {
+  reference.value = r
+  show('reference', e)
+}
+function referenceList(e: MouseEvent, refs: GitRef[]) {
+  refChoices.value = refs
+  show('ref-list', e)
+}
+function goToRef(r: GitRef) {
+  hide()
+  locate(r.id)
+}
+function checkout(r: GitRef) {
+  if (switching.value || writing.value || r.kind === 'tags' || checkedOut(r)) return
+  hide()
+  switching.value = true
+  call({ op: 'switch', kind: r.kind, name: r.name, id: r.id }, (res) => {
+    switching.value = false
+    if (res.type === 'switched') {
+      choose(root.value)
+      notify({ type: 'notice', text: t('Switched to {0}', res.branch), refresh: false })
+    } else if (res.type === 'error') {
+      dialog.value = 'switch'
+      problem.value = res.message
+      refresh()
+    } else notify(res)
+  })
+}
+function unavailable(a: Action) {
+  return switching.value || writing.value || busy.value || searching.value || draft.value !== query.value
+    ? t('Wait for history to finish loading.')
+    : reasons.value[a]
+}
+function compare() {
+  if (inspecting.value) close()
+  else open()
+}
+function copyMessages() {
+  if (data.value) copy(data.value.messages.join('\n\n'))
+  else
+    call(
+      { op: 'review', ids: ids.value, parent: 0 },
+      (res) => {
+        if (res.type === 'review') copy(res.data.messages.join('\n\n'))
+        else notify(res)
+      },
+      'review'
+    )
+}
 const editing = ref<number[]>([])
 let values: Term[] = []
 const fieldError = ref('')
@@ -155,7 +216,7 @@ function dismiss() {
 }
 function show(name: string, e: MouseEvent, c?: Commit) {
   if (c && !selected.value.has(c.id)) select(rows.value.findIndex((r) => r.commit.id === c.id))
-  if (menu.value === name && name !== 'context') {
+  if (menu.value === name && name !== 'context' && name !== 'reference') {
     hide()
     return
   }
@@ -164,8 +225,9 @@ function show(name: string, e: MouseEvent, c?: Commit) {
   trigger = e.currentTarget as HTMLElement
   const rect = trigger.getBoundingClientRect()
   fieldError.value = ''
-  x.value = c ? e.clientX : rect.left
-  y.value = c ? e.clientY : rect.bottom + 4
+  const pointer = (c || e.type === 'contextmenu') && (e.clientX || e.clientY)
+  x.value = pointer ? e.clientX : rect.left
+  y.value = pointer ? e.clientY : rect.bottom + 4
   if (isField(name) || name === 'filter') {
     if (name === 'authorFilter' || name === 'filter') loadAuthors()
     try {
@@ -298,6 +360,10 @@ function apply() {
   hide()
   submit(q.join(' '))
 }
+function clearAll() {
+  submit('')
+  if (scope.value !== 'all') changeScope('all')
+}
 function scopeTo(s: string) {
   hide()
   if (branchTerm.value) setField(['branch'], [])
@@ -318,6 +384,7 @@ function keyboard(e: KeyboardEvent) {
     else if (menu.value) hide()
     else if (showBack.value) back()
     else if (draft.value || query.value || syntax.value) submit('')
+    else if (scope.value !== 'all') scopeTo('all')
     else if (inspecting.value) close()
     else return
     e.preventDefault()
@@ -333,7 +400,7 @@ function keyboard(e: KeyboardEvent) {
 }
 function planFor(a: Action) {
   hide()
-  if (draft.value !== query.value || busy.value) return
+  if (unavailable(a)) return
   if (dialog.value || !ids.value.length || writing.value) return
   const key = selectionKey.value
   action.value = a
@@ -355,6 +422,7 @@ function planFor(a: Action) {
   })
 }
 watch(root, () => {
+  switching.value = false
   writing.value = false
   dismiss()
 })
@@ -483,8 +551,24 @@ onUnmounted(() => {
           :aria-expanded="menu === 'scope'"
           @click="show('scope', $event)"
         >
-          <Icon name="git-branch" /><span class="ellipsis">{{ scopeLabel }}</span
+          <Icon
+            :name="
+              scope.startsWith('refs/tags/')
+                ? 'tag'
+                : scope.startsWith('refs/remotes/')
+                  ? 'cloud'
+                  : 'git-branch'
+            "
+          /><span class="ellipsis">{{ scopeLabel }}</span
           ><Icon name="chevron-down" />
+        </button>
+        <button
+          v-if="scope !== 'all' || branchTerm"
+          class="icon clear-scope"
+          :title="t('Clear branch or tag filter')"
+          @click="scopeTo('all')"
+        >
+          <Icon name="close" />
         </button>
         <button
           v-for="item in fields"
@@ -516,7 +600,7 @@ onUnmounted(() => {
       <button class="icon" aria-haspopup="menu" :title="t('More actions')" @click="show('more', $event)">
         <Icon name="ellipsis" />
       </button>
-      <div v-if="progress" class="progress"></div>
+      <div v-if="progress || switching" class="progress"></div>
     </header>
     <div v-if="query" class="conditions bar">
       <button v-if="showBack" class="back" @click="back">
@@ -545,7 +629,7 @@ onUnmounted(() => {
         ><button class="icon" :title="t('Next match')" @click="step(1)">
           <Icon name="arrow-down" /></button
       ></template>
-      <button class="link" @click="submit('')">{{ t('Clear all') }}</button>
+      <button class="link" @click="clearAll">{{ t('Clear all') }}</button>
     </div>
     <div v-if="error || !meta" class="empty">
       <template v-if="!busy">
@@ -562,11 +646,24 @@ onUnmounted(() => {
           <template v-for="g in groups" :key="g.label">
             <template v-if="g.items.length">
               <div class="caption">{{ g.label }}</div>
-              <div v-for="r in g.items" :key="r.kind + r.name" class="branch-row bar">
-                <button class="fill" :title="r.name" @click="scopeTo('refs/' + r.kind + '/' + r.name)">
+              <div
+                v-for="r in g.items"
+                :key="r.kind + r.name"
+                class="branch-row bar"
+                @contextmenu.stop.prevent="referenceMenu($event, r)"
+              >
+                <button class="fill" :class="{ on: isCurrent(r) }" :title="r.name" @click="goToRef(r)">
                   <Icon :name="r.kind === 'tags' ? 'tag' : 'git-branch'" /><span class="ellipsis">{{
                     r.name
                   }}</span>
+                </button>
+                <button
+                  class="icon ref-actions"
+                  aria-haspopup="menu"
+                  :title="t('Reference actions')"
+                  @click="referenceMenu($event, r)"
+                >
+                  <Icon name="ellipsis" />
                 </button>
                 <button
                   class="icon"
@@ -612,7 +709,9 @@ onUnmounted(() => {
           @locate="locate"
           @fold="fold"
           @menu="(e, c) => show('context', e, c)"
-          @pick="scopeTo"
+          @reference="referenceMenu"
+          @references="referenceList"
+          @compare="compare"
         >
           <div v-if="!rows.length && !busy && !searching" class="empty">
             <Icon :name="query ? 'search' : 'git-commit'" />
@@ -622,7 +721,7 @@ onUnmounted(() => {
                 ? t('Try a shorter message or remove a filter.')
                 : t('Create your first commit, then refresh.')
             }}</span>
-            <button v-if="query" class="link" @click="submit('')">
+            <button v-if="query" class="link" @click="clearAll">
               {{ t('Clear filters') }}
             </button>
           </div>
@@ -656,10 +755,14 @@ onUnmounted(() => {
           </button>
           <button
             class="icon"
-            :disabled="!data"
-            :title="t('Copy messages')"
-            @click="copy(data!.messages.join('\n\n'))"
+            :title="t('Compare selected commits')"
+            :aria-pressed="inspecting"
+            :class="{ on: inspecting }"
+            @click="compare"
           >
+            <Icon name="git-compare" />
+          </button>
+          <button class="icon" :title="t('Copy messages')" @click="copyMessages">
             <Icon name="comment" />
           </button>
           <button class="icon" :title="t('Export patch')" @click="call({ op: 'patch', ids })">
@@ -668,7 +771,8 @@ onUnmounted(() => {
           <button
             v-for="a in actions"
             :key="a"
-            :disabled="!data || busy || draft !== query"
+            :disabled="!!unavailable(a)"
+            :title="unavailable(a)"
             @click="planFor(a)"
           >
             {{ actionName(a) }}
@@ -689,7 +793,13 @@ onUnmounted(() => {
       v-if="menu"
       ref="popup"
       :role="isField(menu) || menu === 'filter' || menu === 'scope' ? 'dialog' : undefined"
-      :aria-label="isField(menu) ? fields.find((item) => item.id === menu)?.label : t('Filters')"
+      :aria-label="
+        isField(menu)
+          ? fields.find((item) => item.id === menu)?.label
+          : menu === 'reference'
+            ? t('Reference actions')
+            : t('Filters')
+      "
       class="popup"
       :class="menu"
       :style="{ top: y + 'px', left: x + 'px' }"
@@ -716,10 +826,73 @@ onUnmounted(() => {
         <input v-model="refFilter" :placeholder="t('Find references')" />
         <template v-for="g in groups.slice(1)" :key="g.label">
           <div v-if="g.items.length" class="caption">{{ g.label }}</div>
-          <button v-for="r in g.items" :key="r.name" @click="scopeTo('refs/' + r.kind + '/' + r.name)">
-            {{ r.name }}
-          </button>
+          <div
+            v-for="r in g.items"
+            :key="refKey(r)"
+            class="scope-option bar"
+            @contextmenu.stop.prevent="referenceMenu($event, r)"
+          >
+            <button
+              class="fill"
+              :title="r.name"
+              :class="{ on: refKey(r) === scope }"
+              @click="scopeTo(refKey(r))"
+            >
+              <Icon :name="refIcon(r)" /><span class="ellipsis">{{ r.name }}</span
+              ><Icon v-if="isCurrent(r)" name="check" />
+            </button>
+            <button
+              class="icon ref-actions"
+              aria-haspopup="menu"
+              :title="t('Reference actions')"
+              @click="referenceMenu($event, r)"
+            >
+              <Icon name="ellipsis" />
+            </button>
+          </div>
         </template>
+      </template>
+      <template v-if="menu === 'ref-list'">
+        <button
+          v-for="r in refChoices"
+          :key="refKey(r)"
+          @click="referenceMenu($event, r)"
+          @contextmenu.stop.prevent="referenceMenu($event, r)"
+        >
+          <Icon :name="refIcon(r)" />{{ r.name }}<Icon name="chevron-right" />
+        </button>
+      </template>
+      <template v-if="menu === 'reference' && reference">
+        <div class="ref-heading bar">
+          <Icon :name="refIcon(reference)" /><strong class="ellipsis" :title="reference.name">{{
+            reference.name
+          }}</strong
+          ><span class="mono muted">{{ short(reference.id) }}</span>
+        </div>
+        <button
+          v-if="reference.kind !== 'tags'"
+          class="checkout"
+          :disabled="checkedOut(reference) || switching || writing"
+          @click="checkout(reference)"
+        >
+          <Icon name="git-branch" />{{
+            checkedOut(reference) ? t('Already on this branch.') : t('Check out {0}…', reference.name)
+          }}
+        </button>
+        <button @click="goToRef(reference)"><Icon name="target" />{{ t('Go to commit') }}</button>
+        <button @click="scopeTo(reference.name === 'HEAD' ? 'current' : refKey(reference))">
+          <Icon name="filter" />{{ t('Filter history') }}
+        </button>
+        <button
+          @click="
+            () => {
+              copy(reference!.name)
+              hide()
+            }
+          "
+        >
+          <Icon name="copy" />{{ t('Copy name') }}
+        </button>
       </template>
       <form v-if="isField(menu)" class="field-form" @submit.prevent="applyField()">
         <template v-if="menu === 'authorFilter'">
@@ -911,7 +1084,8 @@ onUnmounted(() => {
         <button
           v-for="a in actions"
           :key="a"
-          :disabled="!ids.length || busy || draft !== query"
+          :disabled="!!unavailable(a)"
+          :title="unavailable(a)"
           @click="planFor(a)"
         >
           <Icon :name="a === 'squash' ? 'git-merge' : a === 'revert' ? 'discard' : 'git-pull-request'" />{{
@@ -923,9 +1097,13 @@ onUnmounted(() => {
       </template>
     </div>
     <dialog ref="modal" aria-labelledby="dialog-title" @cancel.prevent="dismiss">
-      <div class="bar modal-head">
+      <div class="bar modal-head" :class="{ error: dialog === 'switch' }">
         <strong id="dialog-title" class="fill">{{
-          dialog === 'info' ? t('Commit details') : t('{0} preview', actionName(action))
+          dialog === 'switch'
+            ? t('Branch switch failed')
+            : dialog === 'info'
+              ? t('Commit details')
+              : t('{0} preview', actionName(action))
         }}</strong><button class="icon" :disabled="writing" :title="t('Close (Esc)')" @click="dismiss">
           <Icon name="close" />
         </button>
@@ -938,6 +1116,7 @@ onUnmounted(() => {
             <pre>{{ msg }}</pre>
           </div>
         </template>
+        <pre v-else-if="dialog === 'switch'" class="switch-error">{{ problem }}</pre>
         <template v-else-if="problem"
           ><p class="error">{{ problem }}</p>
           <button class="link" @click="manage">{{ t('Recovery & backups') }}</button></template
@@ -1009,7 +1188,8 @@ onUnmounted(() => {
         </div>
       </div>
     </dialog>
-    <div v-if="toast" class="toast bar" role="status">
+    <div v-if="switching" role="status" class="toast bar">{{ t('Switching branch…') }}</div>
+    <div v-else-if="toast" class="toast bar" role="status">
       {{ toast }}<button class="icon" @click="toast = ''"><Icon name="close" /></button>
     </div>
   </main>

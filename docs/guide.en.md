@@ -20,6 +20,14 @@ Git Stave uses the Git installation on the workspace host. It does not run Git i
 
 **Language** follows the VS Code display language. Chinese language packs use Simplified Chinese. All other languages use English. Run **Configure Display Language** and restart VS Code to change languages. Commit messages, file contents and Git's own diagnostics are shown as received.
 
+## Switch branches and browse tags
+
+Right-click a branch in the graph, branch navigator or toolbar dropdown and choose **Check out**. Review the repository, destination and commit before confirming.
+
+- **Remote branches.** For `origin/dev`, Git Stave reuses a local tracking branch and keeps its unpushed commits. Choose between multiple tracking branches if needed. If none exists, it creates `dev` or prompts for another name when taken. Switching uses local refs and does not fetch or pull.
+- **Uncommitted work.** Save open editors first. Git carries compatible changes across the switch and blocks overwrites. If blocked, review the file paths and commit, stash or move those changes yourself. Git Stave never forces a switch or automatically stashes your work.
+- **Tags.** Click a tag in the graph to choose **Go to commit** or **Filter history**. Click × next to the branch or tag to remove only that filter. You can also press `Esc` when no menu or other query is active.
+
 ## Search commits
 
 Use the branch, author, date and path menus in the toolbar. The date menu offers today, the last 7 or 30 days and custom ranges. Press `Ctrl+F` or `⌘F` to edit keywords without losing those filters. Click a filter chip to remove it.
@@ -53,7 +61,9 @@ Use `gitStave.inlineBlame` to choose `auto`, `on` or `off`. Auto hides Git Stave
 | Press ↑ or ↓, then Enter or Space | Move between commits and toggle details |
 | Use arrow keys in the file list or double-click a file | Move between files or open VS Code’s diff editor |
 | Shift-click a range | Review the combined changes and export a single net patch |
-| Ctrl-click or ⌘-click individual commits | Toggle selection. For separate commits, review changes individually and export their patches in sequence. File counts use unique paths. |
+| Ctrl-click or ⌘-click individual commits | Toggle selection without opening details. Press `Enter` or **Compare selected commits** to inspect the selection. |
+
+The batch toolbar and context menus disable incompatible actions based on the history already loaded. Hover for the reason. Squash uses parent links, so even adjacent search results can be nonconsecutive. The extension checks the actual Git state again before writing.
 
 For a merge, Git Stave compares against the first parent by default. Choose another parent in the inspector. Load binary patches on demand.
 
@@ -85,7 +95,7 @@ Cherry-pick applies commits in dependency order. Revert undoes them in reverse o
 
 ## Backups and recovery
 
-Before writing, Git Stave checks the branch, HEAD, working tree, index, untracked files, ignored files at risk of being overwritten, shallow history and ongoing Git operations. It takes a repository lock and saves the original HEAD under `refs/git-stave/backups/`. Git hooks and signing requirements still apply.
+Before Squash, Cherry-pick or Revert, Git Stave checks the branch, HEAD, working tree, index, untracked files, ignored files at risk of being overwritten, shallow history and ongoing Git operations. It takes a repository lock and saves the original HEAD under `refs/git-stave/backups/`. Git hooks and signing requirements still apply.
 
 - **Resolve conflicts.** Open **More actions → Recovery & backups** or run **Git Stave: Manage Backups and Pending Operations**. Resolve and stage only the files in conflict, then continue. Git Stave checks for untracked files, unstaged edits and unrelated staged changes. After a restart, reopen the original workspace.
 - **Abort a paused operation.** The original conflict contents and index must still match. Save edited resolutions separately before handling a manual abort. If earlier steps created commits, Git Stave retains the partial result under `refs/git-stave/partial/` before aborting. For older or unverifiable sessions, inspect `git status` and finish manually.

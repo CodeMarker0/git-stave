@@ -2,12 +2,14 @@ import { ref, shallowRef, computed, watch, nextTick, triggerRef } from 'vue'
 import type { Commit, Meta, Target, Review, Change, Repo, Response, Bridge } from '../src/protocol'
 import { parse, quote, serialize, type Term } from '../src/query'
 import { Graph } from '../src/graph'
+import { ancestry, actionReasons } from '../src/selection'
 import { client, t, locale, defaults, type Row } from './client'
 import type History from './History.vue'
 type View = {
   top: number
   within: number
   expanded: boolean
+  implicit: boolean
   ids: string[]
   path?: string
   ln?: number
@@ -70,6 +72,15 @@ export function useHistory(bridge: Bridge) {
     line = ref<number>()
   const ids = computed(() => [...selected.value])
   const names = shallowRef<string[]>([])
+  const graphIndex = computed(() => {
+    void version.value
+    return ancestry(meta.value, loaded)
+  })
+  const reasons = computed(() => {
+    void version.value
+    return actionReasons(meta.value, graphIndex.value, rows.value, selected.value, locale.value)
+  })
+  let implicit = true
   let graph = new Graph(),
     loaded: Commit[] = [],
     anchor = 0,
@@ -165,7 +176,7 @@ export function useHistory(bridge: Bridge) {
   }
   function inspect(path?: string, ln?: number) {
     clearReview()
-    if (!ids.value.length || (!inspecting.value && ids.value.length === 1)) return
+    if (!ids.value.length || !inspecting.value) return
     checking.value = true
     call({ op: 'review', ids: ids.value, parent: parent.value }, (r) => {
       checking.value = false
@@ -198,8 +209,8 @@ export function useHistory(bridge: Bridge) {
       }
       next.add(c.id)
     } else {
-      if (toggle) for (const id of ids.value) next.add(id)
-      if (next.has(c.id) && next.size > 1) next.delete(c.id)
+      if (toggle && !implicit) for (const id of ids.value) next.add(id)
+      if (next.has(c.id)) next.delete(c.id)
       else next.add(c.id)
       anchor = index
     }
@@ -207,10 +218,12 @@ export function useHistory(bridge: Bridge) {
       say(t('Select up to 500 commits'))
       return
     }
+    implicit = false
     selected.value = next
     current.value = next.size === 1 ? rows.value.find((r) => next.has(r.commit.id))?.commit : undefined
     parent.value = 0
-    if (activate || source || next.size > 1) inspecting.value = true
+    if (toggle) inspecting.value = false
+    else if (activate || source || next.size > 1) inspecting.value = true
     if (activate) nextTick(() => table.value?.go(index))
     inspect(source?.path, source?.line)
   }
@@ -220,6 +233,7 @@ export function useHistory(bridge: Bridge) {
       top,
       within,
       expanded: inspecting.value,
+      implicit,
       scope: scope.value,
       first: prefs.value.first,
       topId: rows.value[index]?.commit.id,
@@ -238,11 +252,13 @@ export function useHistory(bridge: Bridge) {
           0,
           all.findIndex((r) => r.commit.id === prefer)
         )
+    const cleared = view && !view.implicit && !view.ids.length
+    implicit = !cleared && (!selectedRows.length || !!view?.implicit)
     anchor = i
-    current.value = selectedRows.length > 1 ? undefined : all[i]?.commit
+    current.value = cleared || selectedRows.length > 1 ? undefined : all[i]?.commit
     inspecting.value = !!view?.expanded && selectedRows.length > 0
     selected.value = new Set(
-      (selectedRows.length ? selectedRows : all.slice(i, i + 1)).map((r) => r.commit.id)
+      cleared ? [] : (selectedRows.length ? selectedRows : all.slice(i, i + 1)).map((r) => r.commit.id)
     )
     parent.value = 0
     inspect(target?.path ?? view?.path, target?.line ?? view?.ln)
@@ -400,6 +416,7 @@ export function useHistory(bridge: Bridge) {
     rpc.reset()
     clearTimeout(timer)
     filters.value = []
+    implicit = true
     root.value = key
     prefs.value = { ...defaults(), ...(stored[key] as object) }
     if (initial?.id) prefs.value.first = false
@@ -554,7 +571,9 @@ export function useHistory(bridge: Bridge) {
     rebuild()
   }
   function changeScope(s: string) {
+    showBack.value = false
     scope.value = s
+    if (previous) previous.scope = s
     requested = loaded.length
     page(snapshot(), undefined, true)
     if (desiredQuery) search(desiredQuery)
@@ -610,6 +629,7 @@ export function useHistory(bridge: Bridge) {
     small,
     prefs,
     scope,
+    reasons,
     input,
     query,
     filters,

@@ -5,6 +5,13 @@ import { basename, relative, sep, resolve, dirname, join } from 'node:path'
 import { realpathSync } from 'node:fs'
 import { pathName } from './protocol'
 import { Git } from './git/cli'
+import {
+  destinations,
+  localNameTaken,
+  newTrackingBranch,
+  switchBranch,
+  type Destination,
+} from './git/branches'
 import { Operations, type Backup } from './git/operations'
 import { metadata, history, authors } from './git/history'
 import { patch } from './git/review'
@@ -255,6 +262,86 @@ export function activate(context: v.ExtensionContext) {
       if (!m || activeInspection?.root !== root) throw Error(t('Refresh repository'))
       const inspection = activeInspection.session
       switch (req.op) {
+        case 'switch': {
+          const source = m.refs.find((r) => r.name === req.name && r.kind === req.kind && r.id === req.id)
+          if (!source) throw Error(t('Refresh repository'))
+          const cancelled = () => emit({ type: 'notice', text: t('Cancelled'), refresh: false })
+          const choices = destinations(m, source)
+          let dest: Destination
+          if (!choices.length) {
+            const remote = m.remotes
+              ?.filter((n) => source.name.startsWith(n + '/'))
+              .sort((a, b) => b.length - a.length)[0]
+            if (!remote) throw Error(t('Unknown ref'))
+            let local = source.name.slice(remote.length + 1)
+            if (localNameTaken(m, local)) {
+              const alternative = await v.window.showInputBox({
+                title: t('Create a local branch tracking {0}', source.name),
+                prompt: t('Local branch name'),
+                value: source.name.replace('/', '-'),
+                validateInput: async (name) => {
+                  try {
+                    await newTrackingBranch(g, m, source, name)
+                    return undefined
+                  } catch (e) {
+                    return error(e)
+                  }
+                },
+              })
+              if (!alternative) return cancelled()
+              local = alternative
+            }
+            dest = await newTrackingBranch(g, m, source, local)
+          } else if (choices.length === 1) dest = choices[0]
+          else {
+            const pick = await v.window.showQuickPick(
+              choices.map((d) => ({ label: d.local, choice: d })),
+              { title: t('Choose a local branch tracking {0}', source.name) }
+            )
+            if (!pick) return cancelled()
+            dest = pick.choice
+          }
+          const ops = manager(root, g)
+          const guard = () => {
+            signal.throwIfAborted()
+            if (activeInspection?.root !== root) throw Error(t('Repository closed'))
+            ops.checkEditor()
+          }
+          const ok = await switchBranch(g, m, dest, signal, guard, async (dirty) => {
+            const label = t('Switch branch')
+            const detail = [
+              g.cwd,
+              (m.branch || m.head.slice(0, 10)) + ' → ' + dest.local + ' · ' + dest.tip.slice(0, 10),
+              source.kind === 'remotes'
+                ? t(
+                    dest.create
+                      ? 'The new branch will track {0}.'
+                      : 'Using the existing local branch tracking {0}. Its commits will be kept.',
+                    source.name
+                  )
+                : '',
+              dirty
+                ? t(
+                    'Uncommitted changes will follow if compatible. Git will stop if files would be overwritten.'
+                  )
+                : '',
+            ]
+              .filter(Boolean)
+              .join('\n')
+            return (
+              (await v.window.showWarningMessage(
+                t(dest.create ? 'Create and switch to {0}?' : 'Switch to local branch {0}?', dest.local),
+                { modal: true, detail },
+                label
+              )) === label
+            )
+          })
+          if (!ok) return cancelled()
+          if (typeof ok === 'string') void v.window.showWarningMessage(brand, { modal: true, detail: ok })
+          cache = undefined
+          discardWarm()
+          return emit({ type: 'switched', branch: dest.local })
+        }
         case 'authors':
           return emit({ type: 'authors', names: await authors(g, m, signal) })
         case 'log':

@@ -14,12 +14,18 @@ const commit = z.object({
   email: z.string(),
   date: z.string(),
 })
-const ref = z.object({ name: z.string(), id: oid, kind: z.enum(['heads', 'tags', 'remotes']) })
+const ref = z.object({
+  name: z.string(),
+  id: oid,
+  kind: z.enum(['heads', 'tags', 'remotes']),
+  upstream: z.string().optional(),
+})
 const repo = z.object({ name: z.string(), key: z.string() })
 const meta = z.object({
   branch: z.string(),
   head: z.string(),
   refs: z.array(ref),
+  remotes: z.array(z.string()).optional(),
   shallow: z.boolean(),
   me: z.string(),
 })
@@ -69,6 +75,12 @@ export const request = z.discriminatedUnion('op', [
   z.object({ op: z.literal('meta') }),
   z.object({ op: z.literal('authors') }),
   z.object({
+    op: z.literal('switch'),
+    kind: z.enum(['heads', 'remotes']),
+    name: z.string().min(1).max(4096),
+    id: oid,
+  }),
+  z.object({
     op: z.literal('log'),
     query: z.string().max(8192),
     scope: z.string().max(8192),
@@ -107,6 +119,7 @@ export const response = z.discriminatedUnion('type', [
   z.object({ type: z.literal('plan'), plan, summary }),
   z.object({ type: z.literal('notice'), text: z.string(), refresh: z.boolean(), head: oid.optional() }),
   z.object({ type: z.literal('refresh') }),
+  z.object({ type: z.literal('switched'), branch: z.string() }),
   z.object({ type: z.literal('error'), message: z.string() }),
 ])
 export const reply = z.object({ id: num, res: response })

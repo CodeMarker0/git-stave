@@ -1,3 +1,4 @@
+import { linearOrder } from '../selection'
 import { createHash } from 'node:crypto'
 import { Git, TooLarge } from './cli'
 import { oid, type Change, type Review } from '../protocol'
@@ -20,18 +21,7 @@ export async function items(g: Git, ids: string[], signal?: AbortSignal) {
     throw Error(g.t('Missing commit. Refresh history.'))
   return ids.map((id) => found.get(id)!)
 }
-export function linearOrder(list: Item[]) {
-  const byId = new Map(list.map((c) => [c.id, c]))
-  const parents = new Set(list.map((c) => c.parents[0]))
-  const tip = list.find((c) => !parents.has(c.id))
-  const order: Item[] = []
-  let current = tip
-  while (current && current.parents.length < 2 && order.length < list.length) {
-    order.unshift(current)
-    current = byId.get(current.parents[0])
-  }
-  return order.length === list.length ? order : undefined
-}
+export { linearOrder } from '../selection'
 // git diff-tree --root only compares a root *tip* to the empty tree. A range may
 // start at the root and end at any descendant, so use the explicit Git object.
 const emptyTree = (tip: string) =>

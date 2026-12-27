@@ -26,7 +26,9 @@ const emit = defineEmits<{
   fold: [id: string]
   menu: [e: MouseEvent, c: Commit]
   escape: []
-  pick: [s: string]
+  reference: [e: MouseEvent, ref: GitRef]
+  references: [e: MouseEvent, refs: GitRef[]]
+  compare: []
 }>()
 const prefs = computed(() => p.prefs)
 const scroller = ref<HTMLElement>(),
@@ -63,11 +65,6 @@ const labels = computed(() => {
   if (!p.meta.branch && p.meta.head) all.unshift({ id: p.meta.head, kind: 'heads', name: 'HEAD' })
   for (const r of all) {
     const list = map.get(r.id) ?? []
-    if (
-      r.kind === 'remotes' &&
-      list.some((l) => l.kind === 'heads' && l.name === r.name.split('/').slice(1).join('/'))
-    )
-      continue
     list.push(r)
     map.set(r.id, list)
   }
@@ -229,7 +226,8 @@ function key(e: KeyboardEvent) {
     nextTick(() => go(n))
   } else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) {
     e.preventDefault()
-    emit('select', i, false, false, true)
+    if (p.selected.size > 1) emit('compare')
+    else emit('select', i, false, false, true)
   }
 }
 let resize: ResizeObserver, theme: MutationObserver
@@ -373,20 +371,24 @@ function when(c: Commit) {
                       { current: r.kind === 'heads' && (r.name === meta.branch || r.name === 'HEAD') },
                     ]"
                     :title="refTitle(c.id)"
-                    @click.stop="
-                      emit('pick', r.name === 'HEAD' ? 'current' : 'refs/' + r.kind + '/' + r.name)
-                    "
+                    aria-haspopup="menu"
+                    @click.stop="emit('reference', $event, r)"
+                    @contextmenu.stop.prevent="emit('reference', $event, r)"
                   >
                     <Icon
                       :name="r.kind === 'tags' ? 'tag' : r.kind === 'remotes' ? 'cloud' : 'git-branch'"
                     /><span>{{ r.name }}</span>
                   </button>
-                  <span
+                  <button
                     v-if="labels.get(c.id)!.length > (small ? 1 : 2)"
-                    class="count"
+                    class="count ref-count"
                     :title="refTitle(c.id)"
-                    >+{{ labels.get(c.id)!.length - (small ? 1 : 2) }}</span
+                    :aria-label="t('Show references')"
+                    @click.stop="emit('references', $event, labels.get(c.id)!)"
+                    @contextmenu.stop.prevent="emit('references', $event, labels.get(c.id)!)"
                   >
+                    +{{ labels.get(c.id)!.length - (small ? 1 : 2) }}
+                  </button>
                 </template>
                 <span class="ellipsis msg" :title="c.title">{{ c.title || t('(empty message)') }}</span>
               </span>

@@ -1,4 +1,42 @@
 export default {
+  'Working tree changed. Check your changes and confirm again.': '工作区已变化，请检查改动后重新确认。',
+  'Switched to {0}, but Git reported an error. Check the working tree.':
+    '已切换到 {0}，但 Git 返回错误。请检查工作区。',
+  'Switch branch': '切换分支',
+  'Check out {0}…': '检出 {0}…',
+  'Already on this branch.': '已在此分支上。',
+  'Choose an unused local branch name.': '请选择尚未使用的本地分支名。',
+  'Create a branch for the detached HEAD before switching.':
+    '当前处于分离 HEAD 状态，请先创建分支保存这些提交。',
+  'Switch blocked. Commit, stash or move the listed changes first.':
+    '切换已阻止。请先提交、贮藏或移走下列改动。',
+  'Create a local branch tracking {0}': '新建跟踪 {0} 的本地分支',
+  'Choose a local branch tracking {0}': '选择跟踪 {0} 的本地分支',
+  'Local branch name': '本地分支名',
+  'Switch to local branch {0}?': '切换到本地分支 {0}？',
+  'Create and switch to {0}?': '新建并切换到 {0}？',
+  'The new branch will track {0}.': '新分支将跟踪 {0}。',
+  'Using the existing local branch tracking {0}. Its commits will be kept.':
+    '将使用跟踪 {0} 的现有本地分支，保留本地提交。',
+  'Uncommitted changes will follow if compatible. Git will stop if files would be overwritten.':
+    '将保留可随分支切换的未提交改动。如需覆盖文件，Git 将停止切换。',
+  'Switched to {0}': '已切换到 {0}',
+  'Branch switch failed': '分支切换失败',
+  'Reference actions': '引用操作',
+  'Filter history': '筛选历史',
+  'Go to commit': '定位到提交',
+  'Clear branch or tag filter': '清除分支或标签筛选',
+  'Copy name': '复制名称',
+  'Compare selected commits': '对比选中的提交',
+  'The selection must contain consecutive commits.': '请选择父子关系连续的提交。',
+  'Already on the current branch.': '所选提交已包含在当前分支中。',
+  'Select commits from the current branch.': '请从当前分支选择提交。',
+  'Switching branch…': '正在切换分支…',
+  'Selection includes a merge commit.': '所选范围包含合并提交。',
+  'Select at least two non-root commits.': '请至少选择两条非根提交。',
+  'A remote branch already contains this range.': '远程分支已包含此范围。',
+  'Wait for history to finish loading.': '请等待提交历史加载完成。',
+  'Show references': '显示所有引用',
   'Open Commit Graph': '打开提交图',
   'Restore interrupted. Check git status before proceeding. Both commits are retained at {0}.':
     '还原已中断。请先检查 git status 再继续，两次提交已保留在 {0}。',

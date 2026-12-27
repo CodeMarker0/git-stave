@@ -62,7 +62,12 @@ const commits: Commit[] = Array.from({ length: 620 }, (_, i) => {
     author,
     email: author.toLowerCase().replace(' ', '.') + '@example.org',
     id: hash(i),
-    parents: i === 619 ? [] : (connections[j] ?? [j + 1]).map((a) => hash(i - j + a)),
+    parents:
+      i === 619
+        ? []
+        : params.has('long')
+          ? [hash(i + 1)]
+          : (connections[j] ?? [j + 1]).map((a) => hash(i - j + a)),
     date: new Date(Date.now() - (12 + i * 39 + i * i * 9) * 60000).toISOString(),
   }
 })
@@ -72,7 +77,7 @@ const meta: Meta = {
   shallow: false,
   me: 'alex.li@example.org',
   refs: [
-    { name: 'main', kind: 'heads', id: hash(0) },
+    { name: 'main', kind: 'heads', id: hash(0), upstream: 'refs/remotes/origin/main' },
     { name: 'origin/main', kind: 'remotes', id: hash(4) },
     { name: 'trace-context', kind: 'heads', id: hash(5) },
     { name: 'release/2.8', kind: 'heads', id: hash(8) },
@@ -83,6 +88,7 @@ const meta: Meta = {
     { name: 'v2.7.1', kind: 'tags', id: hash(16) },
   ],
 }
+if (params.has('long')) meta.refs = [{ name: meta.branch, kind: 'heads', id: hash(0) }]
 const paths = [
   'internal/diagnosis/redis.go',
   'internal/diagnosis/redis_test.go',
@@ -174,6 +180,14 @@ const bridge: Bridge = {
           },
           params.has('race') && req.query === 'worker' ? 300 : 8
         )
+      }
+      case 'switch': {
+        const branch = req.kind === 'heads' ? req.name : req.name.slice(req.name.indexOf('/') + 1)
+        meta.branch = branch
+        meta.head = req.id
+        if (!meta.refs.some((r) => r.kind === 'heads' && r.name === branch))
+          meta.refs.push({ name: branch, kind: 'heads', id: req.id })
+        return emit({ type: 'switched', branch })
       }
       case 'authors':
         return emit({ type: 'authors', names: [...new Set(commits.map((c) => c.author))] })

@@ -9,15 +9,16 @@ export async function currentBranch(g: Git, signal?: AbortSignal) {
 }
 export async function metadata(g: Git, signal?: AbortSignal): Promise<Meta> {
   const opt = { signal, ok: [1] }
-  const [branch, head, shallow, me, lines] = await Promise.all([
+  const [branch, head, shallow, me, remotes, lines] = await Promise.all([
     currentBranch(g, signal),
     g.line(['rev-parse', '--verify', '-q', 'HEAD'], opt),
     g.line(['rev-parse', '--is-shallow-repository'], opt),
     g.line(['config', '--get', 'user.email'], opt),
+    g.line(['remote'], { signal }),
     g.run(
       [
         'for-each-ref',
-        '--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(symref)',
+        '--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(symref)%00%(upstream)',
         'refs/heads',
         'refs/tags',
         'refs/remotes',
@@ -27,12 +28,17 @@ export async function metadata(g: Git, signal?: AbortSignal): Promise<Meta> {
   ])
   const refs: Ref[] = []
   for (const line of lines.split('\n')) {
-    const [name, direct, type, peeled, pType, symref] = line.split('\0')
+    const [name, direct, type, peeled, pType, symref, upstream] = line.split('\0')
     if (symref || (type !== 'commit' && pType !== 'commit')) continue
     const [, kind, ...rest] = name.split('/')
-    refs.push({ id: peeled || direct, kind: kind as Ref['kind'], name: rest.join('/') })
+    refs.push({
+      id: peeled || direct,
+      kind: kind as Ref['kind'],
+      name: rest.join('/'),
+      ...(upstream ? { upstream } : {}),
+    })
   }
-  return { head, branch, refs, me, shallow: shallow === 'true' }
+  return { head, branch, refs, me, shallow: shallow === 'true', remotes: remotes.split('\n').filter(Boolean) }
 }
 
 type Log = Extract<Request, { op: 'log' }>
