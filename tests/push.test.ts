@@ -195,7 +195,9 @@ test('opening an existing Git operation or losing workspace access after preview
 })
 test('a matching remote tip can be tracked without a second push', async (t) => {
   const { g, remote, check, push, head } = await setup(t)
-  await g.exec('push', remote.cwd, 'main:main')
+  // Seed the bare server from its side. Some Git versions match a push URL
+  // to origin and create origin/main even when the caller used a path.
+  await remote.exec('fetch', '--no-write-fetch-head', g.cwd, 'refs/heads/main:refs/heads/main')
   assert.equal(await g.exec('branch', '-r'), '')
   const plan = await check({ track: true })
   assert.equal(plan.state, 'same')
