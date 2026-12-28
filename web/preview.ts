@@ -191,6 +191,28 @@ const bridge: Bridge = {
           meta.refs.push({ name: branch, kind: 'heads', id: req.id })
         return emit({ type: 'switched', branch })
       }
+      case 'pushCheck': {
+        const state =
+          req.input.destination === 'diverged'
+            ? 'diverged'
+            : req.input.destination === 'main'
+              ? 'update'
+              : 'create'
+        return emit({
+          type: 'pushPlan',
+          plan: {
+            ...req.input,
+            state,
+            endpoint: 'git.example.org/team/atlas-service.git',
+            previous: state === 'create' ? null : hash(4),
+            count: 4,
+            commits: state === 'diverged' ? [] : commits.slice(0, 4),
+            token: 'preview',
+          },
+        })
+      }
+      case 'push':
+        return emit({ type: 'notice', text: 'Preview', refresh: true })
       case 'compare': {
         const data = mockReview([req.tip ?? hash(0)])
         data.files = data.files.map((f) => ({ ...f, area: req.area, base: req.base }))

@@ -16,7 +16,7 @@ On first use, the Git Stave walkthrough shows you how to open the graph, find a 
 
 Open a trusted Git repository and click **Git Stave** on the left side of the status bar to open the commit graph. Click it again to return to the same tab. You can also run **Git Stave: Open Commit Graph** from the Command Palette or click the graph icon in the Source Control toolbar.
 
-Git Stave uses the Git installation on the workspace host. Git runs only in trusted workspaces. Fetch is manual. Git Stave does not push, build a background index or collect telemetry.
+Git Stave uses the Git installation on the workspace host. Git runs only in trusted workspaces. History and blame work locally. Remote checks, fetches and pushes require an explicit action. Git Stave does not build a background index or collect telemetry.
 
 **Language** follows the VS Code display language. Chinese language packs use Simplified Chinese. All other languages use English. Run **Configure Display Language** and restart VS Code to change languages. Commit messages, file contents and Git's own diagnostics are shown as received.
 
@@ -42,6 +42,18 @@ Right-click a branch in the graph, branch navigator or toolbar dropdown and choo
 Right-click a commit or ref, choose **Create branch** or **Create tag**, enter the name, then verify the repository and starting commit in VS Code. Creating a branch keeps the current checkout. Use the local branch menu to rename a branch. Existing names are protected. Enter a message for an annotated tag or leave it blank for a lightweight tag by default. Git signing settings still apply.
 
 In **More actions → Fetch from remote**, choose a configured remote and confirm to update its remote-tracking branches. Git Stave does not fetch automatically, merge, push, prune or switch the working tree during a fetch. Git on the workspace host handles network access and authentication.
+
+## Push a branch
+
+1. Click **Push** in the toolbar for the current branch, or right-click a local branch and choose **Push**. You can publish another branch without switching to it.
+2. Select a remote and check the destination branch. For a new branch you can choose to set the upstream. **Check remote** contacts that remote and reads its tip without sending commits.
+3. Check the endpoint, source SHA and target. For a fast-forward, the preview counts outgoing commits and shows the latest eight. For a new branch it counts the reachable history, including commits the server may already have. Choose **Push** and confirm in VS Code.
+
+![Fast-forward preview for main showing the destination and four outgoing commits](images/push-en.png)
+
+Only the selected branch is pushed. Staged files, unstaged edits and tags stay local. If both tips match you can set a missing upstream without pushing again. Git Stave preserves an existing upstream.
+
+Git Stave rechecks the plan before sending. If the remote is ahead, has diverged or contains unknown commits, use **More actions → Fetch from remote** and review the history first. Force pushes, mirror remotes, multiple push URLs and nonstandard tracking mappings are blocked. Git handles credentials and hooks. If the connection drops during a push, check the remote again before retrying.
 
 ## Jump to commits and open previous versions
 
@@ -72,7 +84,11 @@ The default view includes locally available branches and tags. It excludes stash
 
 ## Trace a line and review changes
 
-Place the cursor on a saved, committed line. Hover over its attribution or right-click and select **Show Line in Commit Graph** to open the commit, file and highlighted line.
+Place the cursor on a saved, committed line to see the author, relative time, short SHA and subject. Hover over the line for the email, original timestamp and time zone, commit details, file and line counts, and a snippet of the change. Use the links to open the commit graph, review the native diff, copy the full SHA or browse file history. The editor context menu also offers **Show Line in Commit Graph**.
+
+![A change to the worker batch size, with commit details and four hover actions in VS Code](images/blame-en.png)
+
+Customize `gitStave.inlineBlameFormat` using `{author}`, `{email}`, `{ago}`, `{date}`, `{sha}`, `{message}`, `{file}` and `{line}`. For example, `{author} · {date} · {message}` shows the author’s calendar date. Set `gitStave.inlineBlameHover` to `false` to keep just the inline text. The extra details load on hover and may be shortened or omitted for large changes.
 
 Use `gitStave.inlineBlame` to choose `auto`, `on` or `off`. Auto hides Git Stave's annotation when VS Code's built-in Git annotation is enabled. **Toggle Inline Blame** changes only the current workspace.
 

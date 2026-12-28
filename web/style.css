@@ -1291,3 +1291,165 @@ body[class*='high-contrast'] :is(button:focus-visible, .commit.selected, .file.a
     min-height: 28px;
   }
 }
+@media (max-width: 319px) {
+  .diff-pane .subhead {
+    height: auto;
+    padding: 3px 6px;
+    flex-wrap: wrap;
+    gap: 2px;
+    justify-content: flex-end;
+  }
+  .diff-pane .subhead select.fill {
+    flex: 0 0 100%;
+    width: 100%;
+  }
+  .compare-tools.working {
+    padding: 3px;
+    gap: 1px;
+  }
+  .compare-tools.working button {
+    font-size: 11px;
+    padding-inline: 2px;
+  }
+  .compare-tools.working .icon {
+    width: 22px;
+    min-width: 22px;
+  }
+  .push-source {
+    gap: 3px;
+  }
+}
+@media (max-height: 360px) {
+  .compare-modal {
+    height: 96vh;
+  }
+  .compare-modal .modal-head {
+    height: 29px;
+  }
+  .comparison {
+    overflow: auto;
+  }
+  .comparison > :is(.compare-tools, .disk-note) {
+    flex: none;
+  }
+  .comparison .inspector {
+    min-height: 133px;
+  }
+  .comparison .disk-note {
+    line-height: 1.2;
+    padding: 3px 6px;
+  }
+}
+.push-button {
+  height: 26px;
+  gap: 5px;
+  flex: none;
+  color: var(--accent);
+}
+.push-button .codicon {
+  font-size: 16px;
+}
+.push-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.push-source {
+  height: 30px;
+  gap: 7px;
+}
+.push-source .mono {
+  margin-left: auto;
+}
+.push-source .ellipsis {
+  min-width: 28px;
+}
+.push-source .codicon-git-branch,
+.outgoing .mono {
+  color: var(--accent);
+}
+.push-route {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 10px;
+}
+.push-route label {
+  min-width: 0;
+}
+.push-route select,
+.push-route input {
+  height: 30px;
+  min-width: 0;
+}
+.push-form .check {
+  padding-inline: 0;
+  margin: 2px 0 8px;
+}
+.push-state {
+  border-block: 1px solid var(--divider);
+  padding: 10px 0;
+  line-height: 1.65;
+  margin-top: 10px;
+}
+.push-state strong {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.push-state .bar {
+  gap: 7px;
+}
+.push-state:not(.warning) .codicon {
+  color: var(--green);
+}
+.push-count {
+  margin: 10px 0 7px;
+  font-weight: 600;
+}
+.outgoing {
+  gap: 10px;
+  font-size: 12px;
+  height: 24px;
+}
+.push-form p {
+  margin: 10px 0 2px;
+  line-height: 1.55;
+}
+.ref-form .actions {
+  position: sticky;
+  bottom: -12px;
+  background: var(--pop);
+  padding-block: 8px;
+  margin-bottom: -8px;
+}
+@media (max-width: 1160px) {
+  .push-button {
+    min-width: 26px;
+    width: 26px;
+    padding: 0;
+  }
+  .push-button span {
+    display: none;
+  }
+}
+@media (max-width: 470px) {
+  .push-route {
+    gap: 6px;
+  }
+  .ref-form .actions {
+    bottom: -10px;
+  }
+}
+@media (max-height: 340px) {
+  .ref-form textarea {
+    height: 42px;
+  }
+  .ref-form label {
+    margin-block: 4px;
+  }
+  .ref-form .actions {
+    margin-top: 4px;
+  }
+  .ref-form .target-label {
+    display: none;
+  }
+}

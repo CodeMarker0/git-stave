@@ -14,6 +14,7 @@ import type {
 import { serialize, quote, parse, type Term } from '../src/query'
 import { short, t, locale } from './client'
 import History from './History.vue'
+import PushDialog from './PushDialog.vue'
 import ComparisonView, { type Comparison } from './Comparison.vue'
 import Inspector from './Inspector.vue'
 import { useHistory } from './useHistory'
@@ -95,6 +96,41 @@ const bar = ref<HTMLInputElement>(),
 const reference = shallowRef<GitRef>()
 const refChoices = shallowRef<GitRef[]>([])
 const switching = ref(false)
+const pushSource = shallowRef<GitRef>()
+const currentBranch = computed(() =>
+  meta.value?.refs.find(
+    (r) => r.kind === 'heads' && r.name === meta.value?.branch && r.id === meta.value?.head
+  )
+)
+const invalidDraft = computed(() => !!syntax.value || draft.value !== query.value)
+const writesBlocked = computed(
+  () => switching.value || writing.value || busy.value || searching.value || invalidDraft.value
+)
+function startPush(source?: GitRef) {
+  if (!source || source.kind !== 'heads' || writesBlocked.value) return
+  hide()
+  pushSource.value = source
+  dialog.value = 'push'
+}
+function pushed(result: Response) {
+  writing.value = false
+  dismiss()
+  notify(result)
+}
+function composing(e: KeyboardEvent) {
+  return e.isComposing || e.keyCode === 229
+}
+function searchKey(e: KeyboardEvent) {
+  if (composing(e)) return
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    if (find.value && draft.value === query.value) step(e.shiftKey ? -1 : 1)
+    else submit()
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    if (!invalidDraft.value) focusFirst()
+  }
+}
 const refKey = (r: GitRef) => 'refs/' + r.kind + '/' + r.name
 const isCurrent = (r: GitRef) => r.kind === 'heads' && (r.name === meta.value?.branch || r.name === 'HEAD')
 function checkedOut(r: GitRef) {
@@ -116,7 +152,7 @@ function goToRef(r: GitRef) {
   locate(r.id)
 }
 function checkout(r: GitRef) {
-  if (switching.value || writing.value || r.kind === 'tags' || checkedOut(r)) return
+  if (writesBlocked.value || r.kind === 'tags' || checkedOut(r)) return
   hide()
   switching.value = true
   call({ op: 'switch', kind: r.kind, name: r.name, id: r.id }, (res) => {
@@ -132,9 +168,7 @@ function checkout(r: GitRef) {
   })
 }
 function unavailable(a: Action) {
-  return switching.value || writing.value || busy.value || searching.value || draft.value !== query.value
-    ? t('Wait for history to finish loading.')
-    : reasons.value[a]
+  return writesBlocked.value ? t('Wait for history to finish loading.') : reasons.value[a]
 }
 function compare() {
   if (inspecting.value) close()
@@ -172,6 +206,8 @@ const mutationLabel = computed(() =>
 )
 const title = computed(() => {
   switch (dialog.value) {
+    case 'push':
+      return t('Push branch')
     case 'switch':
       return t('Branch switch failed')
     case 'info':
@@ -213,6 +249,7 @@ function openHistory(path: string) {
   pickPath(path)
 }
 function newReference(action: Mutation['action'], id: string, previous = '') {
+  if (writesBlocked.value) return
   hide()
   mutationAction.value = action
   refName.value = originalName.value = previous
@@ -220,8 +257,11 @@ function newReference(action: Mutation['action'], id: string, previous = '') {
   refNote.value = problem.value = ''
   dialog.value = 'ref-edit'
 }
+watch([refName, refNote], () => {
+  if (dialog.value === 'ref-edit') problem.value = ''
+})
 function createReference() {
-  if (!refName.value || writing.value) return
+  if (!refName.value || writesBlocked.value) return
   const base = { name: refName.value, id: startId.value }
   const op: Mutation =
     mutationAction.value === 'rename'
@@ -237,6 +277,7 @@ function createReference() {
       problem.value = res.message
       return
     }
+    if (res.type === 'notice' && !res.refresh) return
     dismiss()
     notify(res)
   })
@@ -502,6 +543,7 @@ function scopeTo(s: string) {
   changeScope(s)
 }
 function keyboard(e: KeyboardEvent) {
+  if (composing(e)) return
   if (
     e.key === 'Escape' &&
     e.target instanceof HTMLInputElement &&
@@ -526,7 +568,8 @@ function keyboard(e: KeyboardEvent) {
   if (dialog.value) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g' && meta.value) {
     e.preventDefault()
-    quick('jump')
+    if (invalidDraft.value) bar.value?.focus()
+    else quick('jump')
     return
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !window.getSelection()?.toString()) {
@@ -581,7 +624,7 @@ function run() {
       problem.value = r.message
       plan.value = undefined
       refresh()
-    } else {
+    } else if (r.type !== 'notice' || r.refresh) {
       dismiss()
       notify(r)
     }
@@ -619,10 +662,25 @@ function openInfo() {
   hide()
 }
 const modal = ref<HTMLDialogElement>()
+watch(writing, async (value) => {
+  if (value || !dialog.value) return
+  await nextTick()
+  if (!modal.value?.open) return
+  const selector =
+    dialog.value === 'push'
+      ? '[name=destination]'
+      : dialog.value === 'ref-edit'
+        ? '[name=refName]'
+        : 'textarea, .actions .primary'
+  modal.value.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
+})
 watch(dialog, async (value) => {
   await nextTick()
   if (value) {
     if (!modal.value?.open) modal.value?.showModal()
+    if (value === 'push') {
+      modal.value?.querySelector<HTMLElement>('select[name=remote]:invalid, input[name=destination]')?.focus()
+    }
     if (value === 'ref-edit') {
       const input = modal.value?.querySelector<HTMLInputElement>('input[name=refName]')
       input?.focus()
@@ -676,8 +734,8 @@ onUnmounted(() => {
           :aria-label="t('Search history')"
           :placeholder="small ? t('Search') : t('Search commits…')"
           @input="type"
-          @keydown.enter.prevent="find && draft === query ? step($event.shiftKey ? -1 : 1) : submit()"
-          @keydown.down.prevent="focusFirst"
+          @compositionstart="type"
+          @keydown="searchKey"
         />
         <kbd v-if="!input && !compact">{{ mac ? '⌘ F' : 'Ctrl F' }}</kbd>
         <button v-if="input" class="icon" :title="t('Clear search (Esc)')" @click="submit('', filters)">
@@ -738,6 +796,19 @@ onUnmounted(() => {
         @click="show('filter', $event)"
       >
         <Icon name="filter" />
+      </button>
+      <button
+        class="push-button"
+        :title="
+          currentBranch
+            ? t('Push {0}…', currentBranch.name)
+            : t('Push requires a local branch with at least one commit.')
+        "
+        :aria-label="t('Push…')"
+        :disabled="!currentBranch || writesBlocked"
+        @click="startPush(currentBranch)"
+      >
+        <Icon name="cloud-upload" /><span>{{ t('Push') }}</span>
       </button>
       <button
         class="icon work-button"
@@ -1051,12 +1122,20 @@ onUnmounted(() => {
         <button
           v-if="reference.kind !== 'tags'"
           class="checkout"
-          :disabled="checkedOut(reference) || switching || writing"
+          :disabled="checkedOut(reference) || writesBlocked"
           @click="checkout(reference)"
         >
           <Icon name="git-branch" />{{
             checkedOut(reference) ? t('Already on this branch.') : t('Check out {0}…', reference.name)
           }}
+        </button>
+        <button
+          v-if="reference.kind === 'heads' && reference.name !== 'HEAD'"
+          :disabled="writesBlocked"
+          class="push-ref"
+          @click="startPush(reference)"
+        >
+          <Icon name="cloud-upload" />{{ t('Push {0}…', reference.name) }}
         </button>
         <button @click="goToRef(reference)"><Icon name="target" />{{ t('Go to commit') }}</button>
         <button @click="scopeTo(reference.name === 'HEAD' ? 'current' : refKey(reference))">
@@ -1252,7 +1331,7 @@ onUnmounted(() => {
         <button :disabled="!meta?.head" @click="navigate(meta!.head)">
           <Icon name="target" />{{ t('Go to HEAD') }}
         </button>
-        <button :disabled="!meta" @click="quick('jump')">
+        <button :disabled="!meta || invalidDraft" @click="quick('jump')">
           <Icon name="search" />{{ t('Go to commit or ref…') }}<kbd>{{ mac ? '⌘ G' : 'Ctrl G' }}</kbd>
         </button>
         <button :disabled="!meta" @click="snapshots(meta!.head || null, null)">
@@ -1261,7 +1340,10 @@ onUnmounted(() => {
         <button :disabled="!meta" @click="quick('stash')">
           <Icon name="archive" />{{ t('Browse stashes…') }}
         </button>
-        <button :disabled="!meta?.remotes?.length || writing || switching" @click="quick('fetch')">
+        <button :disabled="!currentBranch || writesBlocked" @click="startPush(currentBranch)">
+          <Icon name="cloud-upload" />{{ t('Push…') }}
+        </button>
+        <button :disabled="!meta?.remotes?.length || writesBlocked" @click="quick('fetch')">
           <Icon name="cloud-download" />{{ t('Fetch from remote…') }}
         </button>
         <button :disabled="!meta" @click="quick('scm')">
@@ -1292,15 +1374,15 @@ onUnmounted(() => {
           </button>
           <hr />
         </template>
-        <button :disabled="switching || writing" @click="newReference('branch', targetId)">
+        <button :disabled="writesBlocked" @click="newReference('branch', targetId)">
           <Icon name="git-branch-create" />{{ t('Create branch…') }}
         </button>
-        <button :disabled="switching || writing" @click="newReference('tag', targetId)">
+        <button :disabled="writesBlocked" @click="newReference('tag', targetId)">
           <Icon name="tag" />{{ t('Create tag…') }}
         </button>
         <button
           v-if="menu === 'reference' && reference?.kind === 'heads' && reference.name !== 'HEAD'"
-          :disabled="switching || writing"
+          :disabled="writesBlocked"
           @click="newReference('rename', targetId, reference.name)"
         >
           <Icon name="edit" />{{ t('Rename branch…') }}
@@ -1405,8 +1487,19 @@ onUnmounted(() => {
           <Icon name="close" />
         </button>
       </div>
+      <PushDialog
+        v-if="dialog === 'push' && meta && pushSource"
+        :source="pushSource"
+        :meta="meta"
+        :repo="repos.find((r) => r.key === root)?.name ?? ''"
+        :call="call"
+        :cancel="cancel"
+        @close="dismiss"
+        @busy="writing = $event"
+        @done="pushed"
+      />
       <ComparisonView
-        v-if="dialog === 'compare' && comparing"
+        v-else-if="dialog === 'compare' && comparing"
         :value="comparing"
         :prefs="prefs"
         :call="call"
@@ -1452,7 +1545,7 @@ onUnmounted(() => {
           <button type="button" :disabled="writing" @click="dismiss">{{ t('Cancel') }}</button><button
             type="submit"
             class="primary"
-            :disabled="writing || !refName.trim() || refName === originalName"
+            :disabled="writesBlocked || !refName.trim() || refName === originalName"
           >
             {{ mutationLabel }}
           </button>

@@ -18,7 +18,7 @@ code --install-extension codemarker0.git-stave
 
 界面跟随 VS Code 的显示语言。中文语言包使用简体中文，其他语言使用英文。切换时请在命令面板运行 `Configure Display Language`，按提示重新启动 VS Code。提交消息、文件内容和 Git 自身的诊断输出保留原文。
 
-扩展调用工作区所在环境的 Git，建议使用 Git 2.41 或更高版本。在 WSL 或 SSH 窗口中，请把扩展和 Git 安装到对应的远程环境。扩展无需登录，无遥测。只在你手动确认后获取远程分支，不推送，也不在后台建索引。
+扩展调用工作区所在环境的 Git，建议使用 Git 2.41 或更高版本。在 WSL 或 SSH 窗口中，请把扩展和 Git 安装到对应的远程环境。扩展无需登录，无遥测。历史查询和行尾标注在本地运行，不在后台建索引。检查远程、获取和推送都需要你主动操作。
 
 ## 切换分支和查看标签
 
@@ -44,6 +44,18 @@ code --install-extension codemarker0.git-stave
 右击提交、分支或标签，选择「新建分支」或「新建标签」，输入名称并在 VS Code 原生对话框确认仓库、起始提交和操作。新增分支后仍停留在当前分支。点击本地分支可重命名。已有同名引用不会被强制覆盖。填写标签说明可创建附注标签，留空默认创建轻量标签，Git 签名设置仍然生效。
 
 在「更多操作 → 从远程获取」中选择已配置的远程并确认，可更新该远程的分支跟踪引用。不会自动获取、合并、推送、清理过期引用或切换工作区。网络与认证由工作区宿主的 Git 处理。
+
+## 推送分支
+
+1. 点击工具栏的「推送」推送当前分支。也可以右击任一本地分支，选择「推送」，无需先切换到该分支。
+2. 选择远程仓库，核对目标分支名。首次推送可勾选「推送后设为上游分支」。点击「检查远程」会联网读取远程分支的最新提交，此时不会发送提交。
+3. 核对目标地址、源提交 SHA 和目标分支。快进更新时会统计待推送提交，并展示最近 8 条。新建分支时统计该分支的全部可达历史，其中可能包含远程已有的提交。点击「推送」，再在 VS Code 确认框中确认。
+
+![推送 main 前核对远程地址、目标分支和 4 条待推送提交](images/push.png)
+
+每次只推送选定的分支。暂存区、工作区和标签保留在本地。两端提交一致时，可以单独设置上游，已有上游会保留。
+
+发送前会重新核对推送计划。远程领先、双方已分叉或本地缺少远程提交时，先用「更多操作 → 从远程获取」查看并整合历史。插件会阻止强制推送、镜像推送、多目标推送和不支持的跟踪映射。认证和钩子由 Git 处理。若推送过程中断网，请先重新检查远程状态再决定是否重试。
 
 ## 定位和打开历史文件
 
@@ -74,7 +86,11 @@ code --install-extension codemarker0.git-stave
 
 ## 追溯代码与检查差异
 
-把光标放在已保存、已提交的非空行上。悬停查看行尾标注，或右键选择「在提交图中查看此行」，即可定位来源提交、文件和高亮行。
+把光标放在已保存、已提交的非空行上，行尾会显示作者、相对时间、短 SHA 和提交标题。悬停可查看邮箱、带时区的原始提交时间、正文、变更统计和当前行的差异。卡片底部可定位提交图、打开原生差异视图、复制完整 SHA 或查看文件历史。也可以右击代码，选择「在提交图中查看此行」。
+
+![VS Code 中的行尾标注和悬浮卡片，展示批次大小从 5 到 6 的改动](images/blame-en.png)
+
+在 `gitStave.inlineBlameFormat` 中组合 `{author}`、`{email}`、`{ago}`、`{date}`、`{sha}`、`{message}`、`{file}`、`{line}` 自定义格式。例如 `{author} · {date} · {message}` 会显示作者当地的提交日期。把 `gitStave.inlineBlameHover` 设为 `false` 可只保留行尾文字。正文、统计和差异按需加载，超大改动可能只显示部分信息。
 
 设置 `gitStave.inlineBlame` 可选 `auto`、`on` 或 `off`。自动模式下，启用 VS Code 内置 Git 行尾标注时，Git Stave 会隐藏自己的标注。命令「切换行尾 Blame」只更新当前工作区。
 
@@ -172,4 +188,4 @@ npm run test:host -- --installed --memory=100000
 - Press `Ctrl+F` or `⌘F` to search messages. Try `author:"Alex Li" path:internal/diagnosis/ redis -is:merge`. Use Find to jump between matches in the full graph.
 - Shift-select a range to review the net diff. Preview Squash, Cherry-pick or Revert before confirming. Use **Manage Backups and Pending Operations** in the original workspace to resolve conflicts or restore a backup.
 
-Git Stave reads local history. It does not fetch, push or collect telemetry.
+Git Stave reads history locally and collects no telemetry. Choose **Push → Check remote** to review outgoing commits before confirming a push.

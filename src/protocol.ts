@@ -19,6 +19,7 @@ const ref = z.object({
   id: oid,
   kind: z.enum(['heads', 'tags', 'remotes']),
   upstream: z.string().optional(),
+  pushRemote: z.string().optional(),
 })
 const repo = z.object({ name: z.string(), key: z.string() })
 const meta = z.object({
@@ -28,6 +29,21 @@ const meta = z.object({
   remotes: z.array(z.string()).optional(),
   shallow: z.boolean(),
   me: z.string(),
+})
+const pushInput = z.object({
+  branch: z.string().min(1).max(4096),
+  head: oid,
+  remote: z.string().min(1).max(4096),
+  destination: z.string().min(1).max(4096),
+  track: z.boolean(),
+})
+const pushPlan = pushInput.extend({
+  endpoint: z.string(),
+  previous: oid.nullable(),
+  state: z.enum(['create', 'update', 'same', 'behind', 'diverged', 'unknown']),
+  commits: z.array(z.object({ id: oid, title: z.string() })),
+  count: z.number().int().nonnegative(),
+  token: z.string(),
 })
 const area = z.enum(['working', 'staged', 'unstaged'])
 const mutation = z.discriminatedUnion('action', [
@@ -103,6 +119,8 @@ export const request = z.discriminatedUnion('op', [
   z.object({ op: z.literal('jump') }),
   z.object({ op: z.literal('stash') }),
   z.object({ op: z.literal('fetch') }),
+  z.object({ op: z.literal('pushCheck'), input: pushInput }),
+  z.object({ op: z.literal('push'), token: z.string().uuid() }),
   z.object({ op: z.literal('scm') }),
   z.object({ op: z.literal('revision'), file: change }),
   z.object({ op: z.literal('message'), id: oid }),
@@ -142,6 +160,7 @@ export const response = z.discriminatedUnion('type', [
   z.object({ type: z.literal('meta'), meta }),
   z.object({ type: z.literal('refs'), refs: z.array(ref) }),
   z.object({ type: z.literal('jump'), id: oid }),
+  z.object({ type: z.literal('pushPlan'), plan: pushPlan }),
   z.object({ type: z.literal('stash'), id: oid, base: oid.nullable(), label: z.string() }),
   z.object({ type: z.literal('comparison'), data: review, base: oid.nullable() }),
   z.object({ type: z.literal('authors'), names: z.array(z.string()) }),
@@ -159,6 +178,8 @@ export const response = z.discriminatedUnion('type', [
   z.object({ type: z.literal('error'), message: z.string() }),
 ])
 export const reply = z.object({ id: num, res: response })
+export type PushInput = z.infer<typeof pushInput>
+export type PushPlan = z.infer<typeof pushPlan>
 export type Area = z.infer<typeof area>
 export type Mutation = z.infer<typeof mutation>
 export type Commit = z.infer<typeof commit>

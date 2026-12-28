@@ -18,7 +18,7 @@ export async function metadata(g: Git, signal?: AbortSignal): Promise<Meta> {
     g.run(
       [
         'for-each-ref',
-        '--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(symref)%00%(upstream)',
+        '--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(symref)%00%(upstream)%00%(push:remotename)',
         'refs/heads',
         'refs/tags',
         'refs/remotes',
@@ -28,7 +28,7 @@ export async function metadata(g: Git, signal?: AbortSignal): Promise<Meta> {
   ])
   const refs: Ref[] = []
   for (const line of lines.split('\n')) {
-    const [name, direct, type, peeled, pType, symref, upstream] = line.split('\0')
+    const [name, direct, type, peeled, pType, symref, upstream, pushRemote] = line.split('\0')
     if (symref || (type !== 'commit' && pType !== 'commit')) continue
     const [, kind, ...rest] = name.split('/')
     refs.push({
@@ -36,6 +36,7 @@ export async function metadata(g: Git, signal?: AbortSignal): Promise<Meta> {
       kind: kind as Ref['kind'],
       name: rest.join('/'),
       ...(upstream ? { upstream } : {}),
+      ...(pushRemote ? { pushRemote } : {}),
     })
   }
   return { head, branch, refs, me, shallow: shallow === 'true', remotes: remotes.split('\n').filter(Boolean) }

@@ -104,7 +104,9 @@ if (full) {
 const sourceRev = git('rev-parse', full ? 'HEAD~' : 'HEAD')
 for (let i = 1; i <= 6; i++)
   add(
-    'feat: update worker batch size to ' + i,
+    'feat: update worker batch size to ' +
+      i +
+      (full && i === 6 ? '\n\nLimit concurrent requests to keep Redis latency predictable.' : ''),
     'export const timeout = 5000\nexport const batch = ' + i + '\n'
   )
 if (full) {
@@ -171,6 +173,7 @@ const child = spawn(exe, args, {
   windowsHide: true,
   env: {
     ...process.env,
+    GIT_ALLOW_PROTOCOL: 'file',
     GIT_STAVE_TEST_DIR: dir,
     GIT_STAVE_MEMORY: String(sample),
     GIT_STAVE_CYCLES: String(cycles),
@@ -230,6 +233,27 @@ try {
     writeFileSync(join(dir, 'status-checked'), '')
     console.log('Verified first-run walkthrough, left status bar and single graph tab')
   }
+  if (full) {
+    await wait(() => existsSync(join(dir, 'blame-ready')))
+    await sleep(800)
+    await page.screenshot({ path: join(screen, 'host-blame.png') })
+    const hover = page.locator('.monaco-hover:visible').filter({ hasText: 'Copy commit SHA' }).first()
+    const bounds = await hover.boundingBox({ timeout: 5000 })
+    // Electron reports CSS coordinates at the configured workbench zoom.
+    const scale = page.viewportSize().width / (await page.evaluate(() => innerWidth))
+    if (bounds)
+      await page.screenshot({
+        path: join(screen, 'blame-card.png'),
+        clip: {
+          x: Math.max(0, bounds.x * scale - 50),
+          y: Math.max(0, bounds.y * scale - 60),
+          width: Math.max(bounds.width * scale + 90, 688),
+          height: bounds.height * scale + 85,
+        },
+      })
+    await page.keyboard.press('Escape')
+    writeFileSync(join(dir, 'blame-captured'), '')
+  }
   await wait(() => existsSync(join(dir, 'ready')))
   console.log('Extension host', read('ready'))
   await page
@@ -287,13 +311,16 @@ try {
   if (performWrite) {
     const before = git('rev-parse', 'HEAD')
     if (full) {
+      await f.locator('dialog textarea').fill('draft to keep')
       await f.locator('dialog .primary').click()
       await page
         .locator('.monaco-dialog-box .monaco-button')
         .filter({ hasText: 'Cancel' })
         .first()
         .click({ timeout: 8000 })
-      await f.locator('dialog').waitFor({ state: 'hidden', timeout: 10000 })
+      await f.locator('dialog textarea:enabled').waitFor({ timeout: 10000 })
+      assert.equal(await f.locator('dialog textarea').inputValue(), 'draft to keep')
+      await f.locator('dialog .modal-head button').click()
       assert.equal(git('rev-parse', 'HEAD'), before)
       assert.equal(git('for-each-ref', 'refs/git-stave'), '')
       await f.locator('.multi').getByText('Squash').click()
@@ -578,6 +605,11 @@ try {
           .filter({ hasText: answer })
           .first()
           .click({ timeout: 15000 })
+        if (cancel) {
+          await f.locator('input[name=refName]:enabled').waitFor({ timeout: 10000 })
+          assert.equal(await f.locator('input[name=refName]').inputValue(), name)
+          await dismissModal()
+        }
         await f.locator('dialog').waitFor({ state: 'hidden', timeout: 20000 })
       }
       await addRef('branch', 'topic/cancelled', true)
@@ -594,6 +626,45 @@ try {
       git('fsck', '--full')
       console.log(
         'Verified live working tree, index, snapshot reversal, branch and annotated tag creation, cancellation and integrity'
+      )
+      // Verify the actual local-only push pipeline with a disposable bare remote.
+      // No network protocols are available to the extension host in this test.
+      const bare = join(dir, 'push-target.git')
+      git('init', '--bare', '-q', bare)
+      git('remote', 'set-url', 'origin', bare)
+      const server = (...args) => git('--git-dir=' + bare, ...args)
+      await f.locator('.push-button').click({ timeout: 15000 })
+      const pushForm = f.locator('.push-form')
+      assert.equal(await pushForm.locator('[name="remote"]').inputValue(), 'origin')
+      assert.equal(await pushForm.locator('[name="destination"]').inputValue(), 'main')
+      await pushForm.locator('[name="destination"]').fill('review/验证')
+      assert.equal(await pushForm.getByRole('checkbox').isChecked(), true)
+      await pushForm.locator('[type=submit]').click()
+      await pushForm
+        .locator('.push-state')
+        .filter({ hasText: 'Create remote branch' })
+        .waitFor({ timeout: 30000 })
+      assert.equal(server('branch', '--list'), '')
+      const send = pushForm.getByRole('button', { name: 'Push', exact: true })
+      await page.screenshot({ path: join(screen, 'host-push.png') })
+      await send.click()
+      const confirmBox = page.locator('.monaco-dialog-box')
+      await confirmBox.filter({ hasText: 'review/验证' }).waitFor({ timeout: 12000 })
+      await confirmBox.locator('.monaco-button').filter({ hasText: 'Cancel' }).first().click()
+      await send.waitFor({ timeout: 10000 })
+      assert.equal(server('branch', '--list'), '')
+      await send.click()
+      await confirmBox.locator('.monaco-button').filter({ hasText: 'Confirm push' }).first().click()
+      await pushForm.waitFor({ state: 'hidden', timeout: 50000 })
+      assert.equal(server('rev-parse', 'refs/heads/review/验证'), cleanHead)
+      assert.equal(server('tag', '--list'), '')
+      assert.equal(git('rev-parse', '--symbolic-full-name', '@{upstream}'), 'refs/remotes/origin/review/验证')
+      assert.equal(git('status', '--porcelain', '-z'), originalStatus)
+      assert.equal(git('write-tree'), originalIndex)
+      assert.equal(readFileSync(carry, 'utf8'), 'unstaged')
+      server('fsck', '--full')
+      console.log(
+        'Verified preview, native push cancellation, explicit single-branch push, tracking, unchanged files and index'
       )
     }
   }

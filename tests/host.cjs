@@ -45,11 +45,12 @@ exports.run = async () => {
         const hovers = await v.commands.executeCommand(
           'vscode.executeHoverProvider',
           doc.uri,
-          new v.Position(0, 3)
+          new v.Position(ed.selection.active.line, 3)
         )
         lastHover = hovers
           .flatMap((h) => h.contents.map((c) => (typeof c === 'string' ? c : c.value)))
           .join('\n')
+          .replace(/&nbsp;|\u00a0/g, ' ')
         return lastHover.includes('gitStave.line') || lastHover.includes('Show in commit graph')
       }
       const verifyBlame = async () => {
@@ -60,6 +61,22 @@ exports.run = async () => {
         throw Error('Inline blame did not resume: ' + lastHover.slice(0, 500))
       }
       await verifyBlame()
+      assert.ok(lastHover.includes('alex@example.org'))
+      assert.ok(lastHover.includes('1500') || lastHover.includes('5000'))
+      assert.ok(lastHover.includes('gitStave.lineAction'))
+      assert.ok(lastHover.includes('Copy commit SHA'))
+      assert.ok(lastHover.includes('Open commit diff'))
+      ed.selection = new v.Selection(1, 1, 1, 1)
+      await verifyBlame()
+      assert.ok(lastHover.includes('-export const batch = 5'))
+      assert.ok(lastHover.includes('+export const batch = 6'))
+      assert.ok(lastHover.includes('1 file changed'), lastHover.slice(0, 680))
+      assert.ok(lastHover.includes('Limit concurrent requests'))
+      assert.ok(lastHover.includes('Show file history'))
+      await v.commands.executeCommand('editor.action.showHover')
+      mark('blame-ready')
+      await waitFor('blame-captured')
+      ed.selection = new v.Selection(0, 1, 0, 1)
       await v.commands.executeCommand('gitStave.toggleBlame')
       await new Promise((r) => setTimeout(r, 500))
       assert.ok(!(await hasBlame()))

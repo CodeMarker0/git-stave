@@ -19,8 +19,9 @@ import { containing, resolveCommit, updateReference, fetchBranches, stashes } fr
 import { savePatch } from './git/export'
 import { summarize } from './summary'
 import { Inspection } from './git/inspection'
-import { blame, type Attribution } from './git/blame'
-import { relative as ago } from './time'
+import { blame, inlineText, details, type Attribution } from './git/blame'
+import { blameHover, type LineAction } from './blameHover'
+import { PushService } from './git/push'
 import { envelope, type Target, type Meta, type Response, type Change } from './protocol'
 
 interface NativeRepo {
@@ -78,6 +79,7 @@ export function activate(context: v.ExtensionContext) {
   let ready = false
   let panel: v.WebviewPanel | undefined, initial: Target | undefined
   const repos = new Map<string, Git>()
+  const pushers = new WeakMap<Git, PushService>()
   const managers = new Map<string, Operations>()
   function manager(root: string, g: Git) {
     const key = 'backups.' + root
@@ -348,6 +350,48 @@ export function activate(context: v.ExtensionContext) {
             ),
             refresh: true,
           })
+        }
+        case 'pushCheck': {
+          const service = pushers.get(g) ?? new PushService(g)
+          pushers.set(g, service)
+          const plan = await service.preview(m, req.input, signal)
+          return emit({ type: 'pushPlan', plan })
+        }
+        case 'push': {
+          const service = pushers.get(g)
+          if (!service) throw Error(t('Push destination or branch changed. Check the remote again.'))
+          const plan = service.describe(req.token)
+          const name = plan.remote + '/' + plan.destination
+          const trackOnly = plan.state === 'same'
+          const label = trackOnly ? t('Set upstream') : t('Confirm push')
+          const description = [
+            g.cwd,
+            plan.endpoint,
+            plan.branch + ' · ' + plan.head.slice(0, 12) + ' → ' + name,
+            plan.track ? t('Set as upstream after pushing') : '',
+            !trackOnly ? t('Only committed changes will be pushed. Local edits and tags stay here.') : '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+          const answer = await v.window.showWarningMessage(
+            trackOnly
+              ? t('Set {0} as the upstream for {1}?', name, plan.branch)
+              : t('Push {0} to {1}?', plan.branch, name),
+            { modal: true, detail: description },
+            label
+          )
+          if (answer !== label) return emit({ type: 'notice', text: t('Cancelled'), refresh: false })
+          const text = await v.window.withProgress(
+            { location: v.ProgressLocation.Notification, title: brand + ' · ' + label + ' · ' + name },
+            () =>
+              service.execute(req.token, signal, () => {
+                trust()
+                signal.throwIfAborted()
+                if (repos.get(root) !== g || activeInspection?.root !== root)
+                  throw Error(t('Repository closed'))
+              })
+          )
+          return emit({ type: 'notice', text, refresh: true })
         }
         case 'fetch': {
           const names = m.remotes ?? []
@@ -739,26 +783,107 @@ export function activate(context: v.ExtensionContext) {
   })
 
   let pending: AbortController | undefined, timer: NodeJS.Timeout | undefined, last: v.TextEditor | undefined
-  let hoverInfo: { uri: string; line: number; hover: v.MarkdownString } | undefined
+  type ActiveBlame = {
+    uri: string
+    version: number
+    line: number
+    repo: string
+    item: Attribution
+    key: string
+    signal: AbortSignal
+    hover?: Promise<v.MarkdownString[]>
+  }
+  let hoverInfo: ActiveBlame | undefined
+  function validBlame(info: ActiveBlame, doc: v.TextDocument) {
+    return (
+      info === hoverInfo &&
+      !info.signal.aborted &&
+      v.workspace.isTrusted &&
+      !doc.isDirty &&
+      info.uri === doc.uri.toString() &&
+      info.version === doc.version
+    )
+  }
   subscriptions.push(
     v.languages.registerHoverProvider(
       { scheme: 'file' },
       {
-        provideHover(doc, pos) {
-          if (hoverInfo && hoverInfo.uri === doc.uri.toString() && hoverInfo.line === pos.line)
-            return new v.Hover(hoverInfo.hover)
+        async provideHover(doc, pos, token) {
+          const info = hoverInfo
+          if (
+            !info ||
+            !validBlame(info, doc) ||
+            info.line !== pos.line ||
+            !v.workspace.getConfiguration('gitStave', doc.uri).get('inlineBlameHover', true)
+          )
+            return
+          const g = repos.get(info.repo)
+          if (!g) return
+          const line = doc.lineAt(pos.line)
+          info.hover ??= details(g, info.item, line.text, info.signal).then((extra) =>
+            blameHover(info.item, extra, info.key, locale)
+          )
+          try {
+            const blocks = await info.hover
+            if (!token.isCancellationRequested && validBlame(info, doc))
+              return new v.Hover(blocks, line.range)
+          } catch {
+            /* The cursor or editor changed. */
+          }
         },
       }
-    )
+    ),
+    v.commands.registerCommand(command + 'lineAction', async (key: string, action: LineAction) => {
+      try {
+        trust()
+        const ed = v.window.activeTextEditor,
+          info = hoverInfo
+        if (
+          !ed ||
+          !info ||
+          key !== info.key ||
+          !validBlame(info, ed.document) ||
+          ed.selection.active.line !== info.line
+        )
+          throw Error(t('Current line changed. Hover again.'))
+        const { repo, item } = info
+        const g = repos.get(repo)
+        if (!g) throw Error(t('Repository closed'))
+        if (action === 'graph') open({ repo, id: item.id, path: item.path, line: item.line })
+        if (action === 'history') open({ repo, path: locate(ed.document.uri).path })
+        if (action === 'copy') await v.env.clipboard.writeText(item.id)
+        if (action === 'diff') {
+          const old = item.previous?.path ?? item.path
+          await editor(
+            g,
+            {
+              tip: item.id,
+              base: item.previous?.id ?? null,
+              old,
+              path: item.path,
+              submodule: false,
+              status: item.previous ? 'M' : 'A',
+              add: 0,
+              del: 0,
+            },
+            new AbortController().signal
+          )
+        }
+      } catch (e) {
+        void v.window.showErrorMessage(brand + ' · ' + error(e))
+      }
+    })
   )
   const decoration = v.window.createTextEditorDecorationType({
     after: { color: new v.ThemeColor('descriptionForeground'), margin: '0 0 0 3em', fontStyle: 'italic' },
   })
   const active = () => {
-    const opt = v.workspace.getConfiguration('gitStave').get<string>('inlineBlame', 'auto')
+    const uri = v.window.activeTextEditor?.document.uri
+    const opt = v.workspace.getConfiguration('gitStave', uri).get<string>('inlineBlame', 'auto')
     return (
       opt === 'on' ||
-      (opt === 'auto' && !v.workspace.getConfiguration('git').get('blame.editorDecoration.enabled', false))
+      (opt === 'auto' &&
+        !v.workspace.getConfiguration('git', uri).get('blame.editorDecoration.enabled', false))
     )
   }
   let cache:
@@ -802,20 +927,27 @@ export function activate(context: v.ExtensionContext) {
     const ctl = (pending = new AbortController())
     timer = setTimeout(async () => {
       try {
-        const { item, ln } = await lookup(ed, ctl.signal)
+        const { item, ln, repo } = await lookup(ed, ctl.signal)
         if (ctl.signal.aborted) return
-        const hover = new v.MarkdownString()
-        hover.appendText(item.author + ' · ' + item.title + '\n\n')
-        hover.appendMarkdown('[' + t('Show in commit graph') + '](command:gitStave.line)')
-        hover.isTrusted = { enabledCommands: ['gitStave.line'] }
-        hoverInfo = { uri: ed.document.uri.toString(), line: ln - 1, hover }
+        hoverInfo = {
+          uri: ed.document.uri.toString(),
+          version: ed.document.version,
+          line: ln - 1,
+          item,
+          repo,
+          key: randomBytes(12).toString('hex'),
+          signal: ctl.signal,
+        }
+        const format = v.workspace
+          .getConfiguration('gitStave', ed.document.uri)
+          .get<string>('inlineBlameFormat', '')
         const end = ed.document.lineAt(ln - 1).range.end
         ed.setDecorations(decoration, [
           {
             range: new v.Range(end, end),
             renderOptions: {
               after: {
-                contentText: item.author + ' · ' + ago(item.date, locale) + ' · ' + item.title.slice(0, 120),
+                contentText: inlineText(item, locale, format),
               },
             },
           },
@@ -844,7 +976,14 @@ export function activate(context: v.ExtensionContext) {
       if (cache?.file === doc.uri.toString()) cache = undefined
     }),
     v.window.onDidChangeTextEditorSelection((e) => {
-      if (e.textEditor === v.window.activeTextEditor) schedule()
+      if (e.textEditor !== v.window.activeTextEditor) return
+      if (
+        hoverInfo &&
+        validBlame(hoverInfo, e.textEditor.document) &&
+        hoverInfo.line === e.textEditor.selection.active.line
+      )
+        return
+      schedule()
     }),
     v.window.onDidChangeActiveTextEditor(schedule),
     v.workspace.onDidChangeConfiguration(schedule),

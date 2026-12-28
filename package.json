@@ -4,7 +4,7 @@
   "icon": "media/icon.png",
   "publisher": "codemarker0",
   "author": "codemarker",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "%description%",
   "repository": {
     "type": "git",
@@ -196,6 +196,17 @@
     "configuration": {
       "title": "Git Stave",
       "properties": {
+        "gitStave.inlineBlameFormat": {
+          "type": "string",
+          "default": "{author} · {ago} · {sha} · {message}",
+          "maxLength": 256,
+          "description": "%blameFormat%"
+        },
+        "gitStave.inlineBlameHover": {
+          "type": "boolean",
+          "default": true,
+          "description": "%blameHover%"
+        },
         "gitStave.inlineBlame": {
           "type": "string",
           "enum": [

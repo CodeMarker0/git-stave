@@ -1,10 +1,12 @@
 {
-  "description": "Browse Git graphs, search history, review diffs and manage local commits offline.",
+  "description": "Browse Git graphs, trace lines with inline blame, review diffs and preview branch pushes.",
   "trust": "Trust this workspace to run Git commands.",
   "open": "Open Commit Graph",
   "line": "Show Line in Commit Graph",
   "history": "Show Path History",
   "recover": "Manage Backups and Pending Operations",
   "toggleBlame": "Toggle Inline Blame",
+  "blameFormat": "Line annotation template. Use {author}, {email}, {ago}, {date}, {sha}, {message}, {file} and {line}.",
+  "blameHover": "Show commit details, line changes and actions on hover.",
   "blame": "Show current line attribution. Auto hides it when VS Code Git blame is enabled."
 }

@@ -13,7 +13,8 @@ Open a trusted Git repository and click **Git Stave** on the left side of the st
 - **Inspect a commit.** Click a row to see its files and diff directly below it. Click again to collapse.
 - **Create a branch or tag.** Right-click any commit and choose **Create branch** or **Create tag**.
 - **Switch branches.** Right-click a branch such as `origin/dev` and choose **Check out**. Git Stave reuses a local tracking branch or creates one.
-- **Trace a line.** Right-click a committed line and choose **Show Line in Commit Graph**.
+- **[Push a branch](docs/guide.en.md#push-a-branch).** Click **Push → Check remote**, review outgoing commits and confirm the destination.
+- **[Trace a line](docs/guide.en.md#trace-a-line-and-review-changes).** Hover over the current line to see who changed it, why and what changed. Open the commit or diff directly.
 - **Compare versions.** Right-click a commit and choose **Select for comparison**. Pick a second commit or branch, then choose **Compare with …**.
 - **Check local edits.** Open **More actions → Working changes** to review staged and unstaged changes separately.
 - **Organize commits.** Preview Squash, Cherry-pick or Revert. Git Stave [backs up HEAD](docs/guide.en.md#backups-and-recovery) before writing.

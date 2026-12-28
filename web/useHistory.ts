@@ -10,6 +10,8 @@ type View = {
   within: number
   expanded: boolean
   implicit: boolean
+  anchorId?: string
+  parent: number
   ids: string[]
   path?: string
   ln?: number
@@ -234,6 +236,8 @@ export function useHistory(bridge: Bridge) {
       within,
       expanded: inspecting.value,
       implicit,
+      anchorId: rows.value[anchor]?.commit.id,
+      parent: parent.value,
       scope: scope.value,
       first: prefs.value.first,
       topId: rows.value[index]?.commit.id,
@@ -245,7 +249,9 @@ export function useHistory(bridge: Bridge) {
   function restore(view?: View, prefer?: string) {
     const all = rows.value
     const wanted = new Set(view?.ids ?? [])
-    const selectedRows = all.filter((r) => wanted.has(r.commit.id))
+    // Preserve click order: two selected endpoints define a directed comparison.
+    const matches = new Map(all.filter((r) => wanted.has(r.commit.id)).map((r) => [r.commit.id, r]))
+    const selectedRows = (view?.ids ?? []).flatMap((id) => matches.get(id) ?? [])
     const i = selectedRows.length
       ? all.indexOf(selectedRows[0])
       : Math.max(
@@ -254,13 +260,17 @@ export function useHistory(bridge: Bridge) {
         )
     const cleared = view && !view.implicit && !view.ids.length
     implicit = !cleared && (!selectedRows.length || !!view?.implicit)
-    anchor = i
+    const savedAnchor = view?.anchorId ? all.findIndex((r) => r.commit.id === view.anchorId) : -1
+    anchor = savedAnchor < 0 ? i : savedAnchor
     current.value = cleared || selectedRows.length > 1 ? undefined : all[i]?.commit
     inspecting.value = !!view?.expanded && selectedRows.length > 0
     selected.value = new Set(
       cleared ? [] : (selectedRows.length ? selectedRows : all.slice(i, i + 1)).map((r) => r.commit.id)
     )
-    parent.value = 0
+    parent.value =
+      view && selectedRows.length === 1 && view.parent < selectedRows[0].commit.parents.length
+        ? view.parent
+        : 0
     inspect(target?.path ?? view?.path, target?.line ?? view?.ln)
     nextTick(() => {
       if (view) {
@@ -279,7 +289,10 @@ export function useHistory(bridge: Bridge) {
   function restoreAfterRefresh(view?: View, prefer?: string) {
     if (
       view &&
-      (view.ids !== ids.value || view.expanded !== inspecting.value || view.path !== file.value?.path)
+      (view.ids !== ids.value ||
+        view.expanded !== inspecting.value ||
+        view.path !== file.value?.path ||
+        view.parent !== parent.value)
     ) {
       view = snapshot()
     }
@@ -515,8 +528,9 @@ export function useHistory(bridge: Bridge) {
     }
     search(text)
   }
-  function type() {
+  function type(event: Event) {
     clearTimeout(timer)
+    if (event.type === 'compositionstart' || (event as InputEvent).isComposing) return
     rpc.cancel('search')
     searching.value = false
     timer = setTimeout(() => submit(), 200)
